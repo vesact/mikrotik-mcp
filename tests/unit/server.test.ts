@@ -305,7 +305,7 @@ describe('createServer', () => {
         }
       )._registeredTools;
 
-      expect(Object.keys(tools['ros-command']!.inputSchema!.shape).sort()).toEqual([
+      expect(Object.keys(tools['ros-command'].inputSchema?.shape ?? {}).sort()).toEqual([
         'command',
         'target',
       ]);
@@ -319,7 +319,7 @@ describe('createServer', () => {
         }
       )._registeredTools;
 
-      expect(tools['ros-command']!.annotations).toMatchObject({
+      expect(tools['ros-command'].annotations).toMatchObject({
         readOnlyHint: false,
         destructiveHint: true,
       });
@@ -335,7 +335,7 @@ describe('createServer', () => {
 
       mockFanOut.mockResolvedValue([{ deviceId: 'Router-01', success: true, data: '' }]);
 
-      await tools['ros-command']!.handler({ target: 'all', command: '/system/reboot' }, {});
+      await tools['ros-command'].handler({ target: 'all', command: '/system/reboot' }, {});
 
       expect(mockFanOut).toHaveBeenCalledOnce();
       expect(mockResolveCredentials).not.toHaveBeenCalled();
