@@ -21,7 +21,7 @@ Install the official [Biome extension](https://biomejs.dev/guides/editors/first-
 - **TypeScript, strict mode.** Linting and formatting are both handled by [Biome](https://biomejs.dev) (config in `biome.json`). Run `npm run check` before pushing — `npm run check:fix` applies everything Biome can fix on its own. CI runs the same checks via `npm run ci`.
 - **Tests accompany changes.** New tools or parsers need unit tests; transport changes should include fixture-based tests.
 - **No credentials in code.** Test scripts must read connection details from environment variables (see `scripts/test-rest-transport.ts` for the pattern). Anything containing real device details belongs in `.gitignore`.
-- **REST first.** New tools should use the REST transport. SSH is reserved for free-form command execution (`ros-command`).
+- **REST first.** New tools should use the REST transport. SSH is reserved for free-form command execution (`run_command`).
 - **Read-only classification.** When adding a tool, decide whether it belongs in the `READ_ONLY_TOOLS` allow-list in `src/server.ts`. Only pure state queries qualify — anything that writes configuration or generates network traffic does not.
 
 ## Pull requests

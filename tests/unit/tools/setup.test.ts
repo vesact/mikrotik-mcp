@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-// Exercise the optional port-relocation path of setup-new-device.
+// Exercise the optional port-relocation path of setup_device.
 process.env.ROUTEROS_SETUP_PORT = '8080';
 
 // --- Hoisted mock fns (available inside vi.mock factories) ---
@@ -64,7 +64,7 @@ function getHandler(
       >;
     }
   )._registeredTools;
-  return tools['setup-new-device'].handler;
+  return tools.setup_device.handler;
 }
 
 function setupHappyPath(): void {
@@ -136,11 +136,11 @@ describe('registerSetupTools', () => {
     mockTransport = { query: vi.fn(), execute: vi.fn(), raw: vi.fn() };
   });
 
-  it('registers the setup-new-device tool', () => {
+  it('registers the setup_device tool', () => {
     registerSetupTools(server, mockKeepass, mockTransport);
     const tools = (server as unknown as { _registeredTools: Record<string, unknown> })
       ._registeredTools;
-    expect(tools).toHaveProperty('setup-new-device');
+    expect(tools).toHaveProperty('setup_device');
   });
 
   describe('happy path', () => {

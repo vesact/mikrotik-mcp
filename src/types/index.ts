@@ -38,7 +38,7 @@ export interface CredentialProvider {
   resolveCredentials(deviceId: string): Promise<DeviceCredential>;
   /**
    * Persists credentials for a new device. Only present on providers that can
-   * write; setup-new-device is withheld when it is missing.
+   * write; setup_device is withheld when it is missing.
    */
   createEntry?(params: CreateEntryParams): Promise<void>;
 }

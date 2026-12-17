@@ -6,29 +6,38 @@
 
 An [MCP](https://modelcontextprotocol.io) (Model Context Protocol) server for managing fleets of [MikroTik RouterOS](https://mikrotik.com/software) devices from AI assistants such as Claude.
 
-It exposes **65 tools** covering system administration, interfaces, bridging, IP, firewall, DHCP/DNS, PPP, monitoring, and diagnostics — all executed over the RouterOS **REST API**, with SSH reserved for free-form `ros-command` execution. Device credentials are never passed through the model: they are resolved at runtime from a **KeePass vault**, environment variables, or a JSON inventory file.
+It exposes **12 tools** (13 with a KeePass vault) covering system administration, interfaces, bridging, IP, firewall, DHCP/DNS, PPP, logs and diagnostics — all executed over the RouterOS **REST API**, with SSH reserved for free-form `run_command` execution. Device credentials are never passed through the model: they are resolved at runtime from a **KeePass vault**, environment variables, or a JSON inventory file.
 
 ## Highlights
 
 - **Fleet-aware by design** — every tool accepts a `target` of a single device ID, a comma-separated list (`R1,R2,R3`), or `all`. Commands fan out in parallel and return per-device results; one unreachable device never fails the batch.
-- **REST-first transport** — structured JSON from the RouterOS REST API (RouterOS v7.1+), no brittle terminal scraping. SSH is used only for the `ros-command` escape hatch.
+- **REST-first transport** — structured JSON from the RouterOS REST API (RouterOS v7.1+), no brittle terminal scraping. SSH is used only for the `run_command` escape hatch.
 - **Pluggable credential sources** — devices come from a KeePass `.kdbx` vault group, from environment variables, or from a JSON file. The LLM only ever sees device IDs, never passwords.
-- **Enforced read-only mode** — `READ_ONLY=true` withholds all 14 write/execution and active-diagnostic tools at the protocol level, exposing only the 51 state-query tools. Ideal for monitoring-only agent access. Approval of individual write calls is left to the MCP client, which is where it can actually be enforced (see [Write operations and approval](#write-operations-and-approval)).
+- **Small, typed tool surface** — one read tool per area with a `section` argument, strict input schemas that reject unknown arguments, MCP annotations on every tool, server instructions, and capped, compact output. The whole tool list costs about 2.7k tokens.
+- **Enforced read-only mode** — `READ_ONLY=true` (or `?read_only=true` on an HTTP session) registers only the 7 tools annotated read-only, at the protocol level. Ideal for monitoring-only agent access. Approval of individual write calls is left to the MCP client, which is where it can actually be enforced (see [Write operations and approval](#write-operations-and-approval)).
 - **Two MCP transports** — `stdio` for local clients (Claude Desktop, Claude Code) and Streamable HTTP (with legacy SSE fallback) for a shared team server.
 
 ## Tool overview
 
-| Area | Examples |
-|---|---|
-| System | identity, clock, health, hardware, packages, license, history, note, certificates, log, files |
-| Interfaces & bridging | interface list/stats, enable/disable, interface lists, bridges, ports, VLANs, MAC table, neighbors |
-| IP | addresses, ARP, routes, pools, IP settings, IP services |
-| Firewall | filter, NAT, mangle, address lists, connection tracking, RADIUS |
-| DHCP & DNS | DHCP client/server, leases, networks, DNS settings, static entries |
-| PPP & users | profiles, secrets, active sessions, AAA, system users, scheduler, scripts, logging rules |
-| Services | NTP, SNMP, reboot/shutdown |
-| Diagnostics | ping, traceroute, bandwidth test, torch, packet sniffer, profile, netwatch, fetch, speed test, WoL, MAC/IP scan, traffic generator |
-| Fleet & escape hatch | `device-list`, `setup-new-device`, `ros-command` (arbitrary CLI over SSH) |
+| Tool | What it does | Annotations |
+|---|---|---|
+| `list_devices` | Managed device IDs, hosts and notes (never passwords) | read-only |
+| `get_system` | `section`: identity, resource (CPU/memory), clock, health, routerboard, watchdog, packages, license, history, note, lcd, certificates, users, scheduler, scripts, logging, ntp, snmp, files, netwatch | read-only |
+| `get_interfaces` | `section`: interfaces (with counters), list-members, bridges, bridge-ports, bridge-vlans, bridge-hosts, neighbors | read-only |
+| `get_ip` | `section`: addresses, arp, routes, pools, settings, services, dhcp-clients, dhcp-servers, dhcp-leases, dhcp-networks, dns, dns-static | read-only |
+| `get_firewall` | `section`: filter, nat, mangle, address-list, connections | read-only |
+| `get_ppp` | `section`: profiles, secrets, active, aaa, radius | read-only |
+| `get_logs` | Newest log entries, optional `topics` filter | read-only |
+| `run_diagnostic` | `test`: ping, traceroute, bandwidth-test, torch, sniffer, profile, speed-test, mac-scan, ip-scan (50 s cap) | network action |
+| `send_wol` | Wake-on-LAN packet | network action |
+| `generate_traffic` | Traffic generator on an interface | network action |
+| `fetch_file` | Download a URL onto the device | destructive |
+| `run_command` | Any RouterOS CLI command, verbatim, over SSH | destructive |
+| `setup_device` | Bootstrap a fresh CHR VM and store its password (KeePass only) | destructive |
+
+Read output is shaped before it reaches the model: list sections return `{ total, truncated, items }` capped at `limit` rows per device (default 100, max 1000), credential fields (`password`, `secret`, pre-shared keys) are replaced by `[REDACTED]`, internal REST fields other than `.id` are dropped, and `run_command` output is cut at 20,000 characters per device.
+
+Upgrading from 3.x: every tool was renamed or merged. See [docs/migration-v4.md](docs/migration-v4.md).
 
 ## Quick start
 
@@ -57,7 +66,7 @@ docker run -d -p 8000:8000 \
 
 The file is re-read on every tool call, so edits apply without a restart.
 
-Both of these are read-only, so `setup-new-device` is not exposed with them: there would be nowhere to store the password it generates.
+Both of these are read-only, so `setup_device` is not exposed with them: there would be nowhere to store the password it generates.
 
 **A team fleet: a KeePass vault.** Create a vault (e.g. `config/vault.kdbx`) with one entry per device inside a group (default: `mikrotik`):
 
@@ -65,13 +74,13 @@ Both of these are read-only, so `setup-new-device` is not exposed with them: the
 - **Username / Password** → RouterOS credentials
 - **URL** → device hostname or IP
 
-The server re-reads the vault on every tool call, so entries you add or edit by hand are picked up without a restart. `setup-new-device` writes to it, which needs three things:
+The server re-reads the vault on every tool call, so entries you add or edit by hand are picked up without a restart. `setup_device` writes to it, which needs three things:
 
 - **Mount the directory, read-write.** The server saves to a temp file in the same directory and renames it over the vault, so a reader never sees a half-written file. Mounting the vault file on its own still works, but the save then happens in place.
 - **Don't leave a desktop KeePass with stale contents open.** Before saving, the server checks that nobody changed the file since it read it, and re-applies its entry on top if they did. A desktop client works the other way: it keeps its own copy in memory, and if it saves without reloading, it erases the entries the server added. Close it during setup, or make sure it reloads the file when it changes on disk before you save.
 - **Edit the same file the container mounts.** If you edit a copy synced by Nextcloud, Syncthing or similar, you end up with two vaults that drift apart.
 
-If the vault can't be written, `setup-new-device` resets the device's admin password back to empty and reports a recoverable failure, so you can fix the mount and run it again.
+If the vault can't be written, `setup_device` resets the device's admin password back to empty and reports a recoverable failure, so you can fix the mount and run it again.
 
 ### 2. Run with Docker (shared HTTP server)
 
@@ -135,42 +144,63 @@ All configuration is via environment variables (see [`.env.example`](.env.exampl
 | `ROUTEROS_REST_PORT` | `443` | REST API port on target devices |
 | `ROUTEROS_REST_SCHEME` | `https` | `https` or `http` |
 | `ROUTEROS_TIMEOUT_MS` | `10000` | REST request timeout |
-| `SSH_TIMEOUT_MS` | `10000` | Per-command SSH timeout (`ros-command`) |
-| `ROUTEROS_SETUP_PORT` | `80` (unchanged) | Target `www` port when bootstrapping via `setup-new-device` |
+| `SSH_TIMEOUT_MS` | `10000` | Per-command SSH timeout (`run_command`) |
+| `ROUTEROS_SETUP_PORT` | `80` (unchanged) | Target `www` port when bootstrapping via `setup_device` |
 | `MCP_TRANSPORT` | `stdio` (`http` in the Docker image) | MCP transport |
 | `MCP_HTTP_PORT` | `3000` (`8000` in the Docker image) | HTTP listen port |
 | `MCP_HOST` | `0.0.0.0` | HTTP bind address |
 | `MCP_ALLOWED_HOSTS` | _(unset)_ | Comma-separated `host:port` allow-list for the `Host` header (DNS-rebinding protection) |
 | `MCP_ALLOWED_ORIGINS` | _(unset)_ | Comma-separated allow-list for the `Origin` header |
-| `READ_ONLY` | `false` | Expose only read-only state-query tools |
+| `READ_ONLY` | `false` | Expose only the tools annotated read-only |
+| `TRACE_FILE` | _(unset)_ | Append every tool call and agent feedback to this JSON-lines file; adds `intent` and `send_feedback` (see [Learning from usage](#learning-from-usage)) |
 
 When either `MCP_ALLOWED_HOSTS` or `MCP_ALLOWED_ORIGINS` is set, the HTTP transports reject requests whose `Host`/`Origin` headers are not on the list. Leaving both unset disables the check and the server logs a warning at startup — the HTTP endpoint itself has no authentication, so see [SECURITY.md](SECURITY.md) before exposing it.
 
 ### Read-only mode
 
-With `READ_ONLY=true` (also accepts `1`/`yes`/`on`), the server exposes only the 51 read-only tools. `ros-command`, `setup-new-device`, and all active diagnostics (ping, traceroute, torch, bandwidth test, scans, …) are withheld — they mutate state or generate network traffic. The allow-list is explicit, so tools added in the future are withheld until deliberately classified.
+With `READ_ONLY=true` (also accepts `1`/`yes`/`on`), the server registers only the 7 tools annotated `readOnlyHint: true`: `list_devices` and the six `get_*` tools. `run_command`, `setup_device`, `fetch_file` and the network-action tools are never registered: they change state or make the device send traffic. The rule follows the annotations, and a tool without them is withheld, so a tool added later stays out until it is classified.
+
+Over HTTP, a client can also narrow its own session by connecting to `/mcp?read_only=true` (or `/sse?read_only=true`). This only narrows: it cannot lift `READ_ONLY=true`. It is a scope, not access control: the HTTP endpoint has no authentication, so anyone who can reach it can connect without the parameter.
 
 ### Write operations and approval
 
-The server does not implement its own confirmation step for writes. Write tools execute on the first call, and `ros-command` in particular runs whatever it is given, verbatim, on every device matched by `target`.
+The server does not implement its own confirmation step for writes. Write tools execute on the first call, and `run_command` in particular runs whatever it is given, verbatim, on every device matched by `target`.
 
 Approving individual calls is the MCP client's job — it is the layer that can actually enforce a decision and scope it per agent:
 
-- **Claude Code** — permission modes plus `allow`/`ask`/`deny` rules, e.g. `"deny": ["mcp__mikrotik__ros-command"]` or an `ask` rule for the whole server, in `.claude/settings.json`.
+- **Claude Code** — permission modes plus `allow`/`ask`/`deny` rules, e.g. `"deny": ["mcp__mikrotik__run_command"]` (or `"allow"` the `get_*` tools and `"ask"` for the rest) or an `ask` rule for the whole server, in `.claude/settings.json`.
 - **Claude Desktop** and other hosts — per-tool approval prompts, kept enabled for this server.
 
-`ros-command` carries MCP `annotations` (`readOnlyHint: false`, `destructiveHint: true`) so clients can classify it without parsing its description.
+Every tool carries MCP `annotations` (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`), so clients can classify tools without parsing descriptions. `run_command`, `fetch_file` and `setup_device` are marked destructive.
 
 Two server-side controls remain, because they are enforcement rather than instruction:
 
 - `READ_ONLY=true` — the tools are never registered, so no client configuration can invoke them.
 - The RouterOS credentials in the vault — a device account with restricted permissions bounds what any approved command can do.
 
+## Learning from usage
+
+Set `TRACE_FILE=/path/traces.jsonl` to see how agents actually use the server and where it lets them down. With it set:
+
+- every tool gains an optional `intent` argument, and the server instructions ask the agent to say in one sentence why it makes each call;
+- a `send_feedback` tool lets the agent report a tool that failed, returned something wrong or confusing, or one it needed and did not find. It changes nothing on any device, so read-only mode keeps it;
+- every `tools/call` is appended to the file as one JSON line, with its intent, arguments, per-device outcome, duration and size. Calls the server rejects before running them (unknown tool name, invalid argument) are logged too: they show where the tool surface misleads agents.
+
+The file holds no device data: results are reduced to counts and error messages, and argument names that look like credentials are redacted. It does hold intents, targets and `run_command` command lines, so treat it like a server log. Nothing is sent anywhere; the file stays where you put it (in Docker, on a mounted volume).
+
+To turn the file into a list of what to fix, most frequent first:
+
+```bash
+npm run trace:report -- /path/traces.jsonl --since 7d
+```
+
+The report groups failures by tool and error shape with the intents behind them, lists tool names agents guessed that do not exist, the arguments they had to correct, every piece of feedback, and per-tool failure, truncation and latency figures. It is plain Markdown with no device data, so you can hand it to a model and ask for fixes.
+
 ## Requirements
 
 - Node.js ≥ 26.15.1 (or Docker)
 - RouterOS v7.1+ with the REST API enabled (`www-ssl` or `www` service) on managed devices
-- SSH enabled on devices only if you use `ros-command` or `setup-new-device`
+- SSH enabled on devices only if you use `run_command` or `setup_device`
 
 ## Development
 
@@ -196,7 +226,7 @@ mikrotik-mcp server ──► credential provider: KeePass vault | env vars | JS
    │
    │  fan-out: target = "R1" | "R1,R2" | "all"   (parallel, per-device results)
    ▼
-RouterOS REST API (all tools)  /  SSH (ros-command only)
+RouterOS REST API (all tools)  /  SSH (run_command only)
 ```
 
 The full architecture document lives in [docs/architecture.md](docs/architecture.md), and the original product requirements in [docs/prd.md](docs/prd.md).

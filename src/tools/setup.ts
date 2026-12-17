@@ -11,6 +11,8 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { RestTransportImpl } from '../rest/rest-transport.js';
 import type { CredentialProvider, DeviceCredential, DeviceTransport } from '../types/index.js';
+import { DESTRUCTIVE } from './common.js';
+import { toolResult } from './output.js';
 
 // ---------------------------------------------------------------------------
 // Password generation
@@ -56,7 +58,7 @@ type SetupResult = SetupSuccess | SetupFailure;
 type WritableCredentialProvider = CredentialProvider &
   Required<Pick<CredentialProvider, 'createEntry'>>;
 
-/** Whether the provider can persist credentials, which setup-new-device requires. */
+/** Whether the provider can persist credentials, which setup_device requires. */
 export function supportsWrite(
   provider: CredentialProvider,
 ): provider is WritableCredentialProvider {
@@ -197,7 +199,7 @@ async function setupDevice(
       // Last resort: the server log is the only place left that can hold the
       // password without sending it to the MCP client.
       process.stderr.write(
-        `[mikrotik-mcp] setup-new-device: KeePass write and password rollback both failed for ${identity} (${ip}); admin password: ${password}\n`,
+        `[mikrotik-mcp] setup_device: KeePass write and password rollback both failed for ${identity} (${ip}); admin password: ${password}\n`,
       );
       return fail(
         'keepass',
@@ -231,7 +233,7 @@ async function setupDevice(
 // ---------------------------------------------------------------------------
 
 /**
- * Register the setup-new-device tool on the MCP server.
+ * Register the setup_device tool on the MCP server.
  * Skipped when the provider is read-only: there would be nowhere to store the password.
  */
 export function registerSetupTools(
@@ -242,31 +244,21 @@ export function registerSetupTools(
   if (!supportsWrite(provider)) return;
 
   server.registerTool(
-    'setup-new-device',
+    'setup_device',
     {
       description:
-        'Bootstrap a freshly cloned MikroTik CHR VM: set identity, generate a secure ' +
-        'password, and store credentials in KeePass. When ROUTEROS_SETUP_PORT is set, the ' +
-        'HTTP API is also relocated from port 80 to that port. The password is generated ' +
-        'server-side and NEVER returned to the LLM.\n\n' +
-        'The tool reaches the CHR over plain HTTP on port 80 with the default passwordless ' +
-        'admin account, so the VM must already be reachable at the given IP. A freshly cloned ' +
-        'CHR does not come up with the intended address \u2014 assign it at the network layer ' +
-        '(upstream DHCP reservation or static configuration) before calling this tool.',
-      inputSchema: {
-        ip: z.string().describe('IP address of the fresh CHR (e.g. "192.0.2.95")'),
-        identity: z.string().describe('Device name to set as the system identity'),
-        notes: z
-          .string()
-          .optional()
-          .describe('Optional free-text notes to store on the KeePass entry'),
-      },
+        'Bootstrap a freshly cloned CHR VM at ip: set its identity and a generated admin ' +
+        'password, store them in KeePass. The password never reaches the model. The VM must ' +
+        'answer on port 80 with the empty default admin password.',
+      inputSchema: z
+        .object({
+          ip: z.string().describe('IP of the fresh CHR, e.g. "192.0.2.95"'),
+          identity: z.string().describe('System identity (device name) to set'),
+          notes: z.string().optional().describe('Notes for the KeePass entry'),
+        })
+        .strict(),
+      annotations: DESTRUCTIVE,
     },
-    async ({ ip, identity, notes }) => {
-      const result = await setupDevice(provider, ip, identity, notes);
-      return {
-        content: [{ type: 'text' as const, text: JSON.stringify(result, null, 2) }],
-      };
-    },
+    async ({ ip, identity, notes }) => toolResult(await setupDevice(provider, ip, identity, notes)),
   );
 }

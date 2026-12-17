@@ -72,12 +72,12 @@ describe('createServer', () => {
     await expect(createServer()).rejects.toThrow('Invalid credentials');
   });
 
-  describe('device-list tool', () => {
+  describe('list_devices tool', () => {
     it('is registered on the server', async () => {
       const server = await createServer();
       const tools = (server as unknown as { _registeredTools: Record<string, unknown> })
         ._registeredTools;
-      expect(tools).toHaveProperty('device-list');
+      expect(tools).toHaveProperty('list_devices');
     });
 
     it('returns device IDs and hostnames without passwords', async () => {
@@ -87,7 +87,7 @@ describe('createServer', () => {
           _registeredTools: Record<string, { handler: (...args: unknown[]) => Promise<unknown> }>;
         }
       )._registeredTools;
-      const handler = tools['device-list'].handler;
+      const handler = tools.list_devices.handler;
 
       mockListDevices.mockResolvedValue([
         { deviceId: 'Router-01', hostname: '10.0.0.1', username: 'admin', password: 'secret123' },
@@ -113,7 +113,7 @@ describe('createServer', () => {
       for (const key of ENV_KEYS) delete process.env[key];
     });
 
-    it('serves devices from env vars and withholds setup-new-device', async () => {
+    it('serves devices from env vars and withholds setup_device', async () => {
       process.env.CREDENTIAL_PROVIDER = 'env';
       process.env.DEVICE_HOST = '192.0.2.10';
       process.env.DEVICE_PASSWORD = 'env-secret';
@@ -127,9 +127,9 @@ describe('createServer', () => {
       )._registeredTools;
 
       expect(mockOpen).not.toHaveBeenCalled();
-      expect(tools).not.toHaveProperty('setup-new-device');
+      expect(tools).not.toHaveProperty('setup_device');
 
-      const result = (await tools['device-list'].handler({}, {})) as {
+      const result = (await tools.list_devices.handler({}, {})) as {
         content: Array<{ text: string }>;
       };
       expect(JSON.parse(result.content[0].text)).toEqual([
@@ -138,84 +138,32 @@ describe('createServer', () => {
       expect(result.content[0].text).not.toContain('env-secret');
     });
 
-    it('registers setup-new-device with the KeePass provider', async () => {
+    it('registers setup_device with the KeePass provider', async () => {
       const server = await createServer();
       const tools = (server as unknown as { _registeredTools: Record<string, unknown> })
         ._registeredTools;
-      expect(tools).toHaveProperty('setup-new-device');
+      expect(tools).toHaveProperty('setup_device');
     });
   });
 
   describe('READ_ONLY mode', () => {
     const READ_ONLY_TOOL_NAMES = [
-      'device-list',
-      'bridge-hosts',
-      'bridge-list',
-      'bridge-ports',
-      'bridge-vlans',
-      'dhcp-client-list',
-      'dhcp-server-leases',
-      'dhcp-server-list',
-      'dhcp-server-networks',
-      'dns-get',
-      'dns-static-list',
-      'firewall-address-list',
-      'firewall-connections-list',
-      'firewall-filter-list',
-      'firewall-mangle-list',
-      'firewall-nat-list',
-      'interface-list',
-      'interface-lists',
-      'interface-stats',
-      'ip-address-list',
-      'ip-arp-list',
-      'ip-neighbors',
-      'ip-pool-list',
-      'ip-routes-list',
-      'ip-services-list',
-      'ip-settings-get',
-      'ppp-aaa-get',
-      'ppp-active-list',
-      'ppp-profiles-list',
-      'ppp-secrets-list',
-      'radius-list',
-      'files-list',
-      'log-get',
-      'tools-netwatch-list',
-      'system-certificates-list',
-      'system-clock-get',
-      'system-health-get',
-      'system-history-get',
-      'system-identity-get',
-      'system-license-get',
-      'system-logging-list',
-      'system-note-get',
-      'system-ntp-get',
-      'system-packages-list',
-      'system-routerboot-get',
-      'system-scheduler-list',
-      'system-scripts-list',
-      'system-snmp-get',
-      'system-users-list',
-      'system-watchdog-get',
-      'system-lcd-get',
+      'list_devices',
+      'get_system',
+      'get_interfaces',
+      'get_ip',
+      'get_firewall',
+      'get_ppp',
+      'get_logs',
     ];
 
     const EXCLUDED_TOOL_NAMES = [
-      'ros-command',
-      'setup-new-device',
-      'tools-ping',
-      'tools-traceroute',
-      'tools-profile',
-      'tools-torch',
-      'tools-ip-scan',
-      'tools-mac-scan',
-      'tools-fetch',
-      'tools-bandwidth-test',
-      'tools-speed-test',
-      'tools-wol',
-      'tools-packet-sniffer',
-      'tools-traffic-gen',
+      'run_command',
+      'setup_device',
+      'run_diagnostic',
+      'fetch_file',
+      'send_wol',
+      'generate_traffic',
     ];
 
     const getTools = (server: unknown): Record<string, unknown> =>
@@ -238,8 +186,8 @@ describe('createServer', () => {
       process.env.READ_ONLY = 'false';
       const server = await createServer();
       const tools = getTools(server);
-      expect(tools).toHaveProperty('ros-command');
-      expect(tools).toHaveProperty('tools-ping');
+      expect(tools).toHaveProperty('run_command');
+      expect(tools).toHaveProperty('run_diagnostic');
     });
 
     it('exposes exactly the read-only allow-list when READ_ONLY=true', async () => {
@@ -258,13 +206,17 @@ describe('createServer', () => {
       }
     });
 
-    it('keeps the read-only netwatch tool but drops the active diagnostics from the same module', async () => {
+    it('narrows to read-only through the readOnly option', async () => {
+      delete process.env.READ_ONLY;
+      const server = await createServer({ readOnly: true });
+      const registered = Object.keys(getTools(server)).sort();
+      expect(registered).toEqual([...READ_ONLY_TOOL_NAMES].sort());
+    });
+
+    it('cannot widen READ_ONLY=true through the readOnly option', async () => {
       process.env.READ_ONLY = 'true';
-      const server = await createServer();
-      const tools = getTools(server);
-      expect(tools).toHaveProperty('tools-netwatch-list');
-      expect(tools).not.toHaveProperty('tools-ping');
-      expect(tools).not.toHaveProperty('tools-torch');
+      const server = await createServer({ readOnly: false });
+      expect(getTools(server)).not.toHaveProperty('run_command');
     });
 
     it.each(['1', 'yes', 'on', 'TRUE', 'True', ' true '])(
@@ -273,8 +225,8 @@ describe('createServer', () => {
         process.env.READ_ONLY = value;
         const server = await createServer();
         const tools = getTools(server);
-        expect(tools).not.toHaveProperty('ros-command');
-        expect(tools).toHaveProperty('device-list');
+        expect(tools).not.toHaveProperty('run_command');
+        expect(tools).toHaveProperty('list_devices');
       },
     );
 
@@ -284,17 +236,17 @@ describe('createServer', () => {
         process.env.READ_ONLY = value;
         const server = await createServer();
         const tools = getTools(server);
-        expect(tools).toHaveProperty('ros-command');
+        expect(tools).toHaveProperty('run_command');
       },
     );
   });
 
-  describe('ros-command tool', () => {
+  describe('run_command tool', () => {
     it('is registered on the server', async () => {
       const server = await createServer();
       const tools = (server as unknown as { _registeredTools: Record<string, unknown> })
         ._registeredTools;
-      expect(tools).toHaveProperty('ros-command');
+      expect(tools).toHaveProperty('run_command');
     });
 
     it('exposes only target and command — no dry-run / confirmation parameter', async () => {
@@ -305,7 +257,7 @@ describe('createServer', () => {
         }
       )._registeredTools;
 
-      expect(Object.keys(tools['ros-command'].inputSchema?.shape ?? {}).sort()).toEqual([
+      expect(Object.keys(tools.run_command.inputSchema?.shape ?? {}).sort()).toEqual([
         'command',
         'target',
       ]);
@@ -319,7 +271,7 @@ describe('createServer', () => {
         }
       )._registeredTools;
 
-      expect(tools['ros-command'].annotations).toMatchObject({
+      expect(tools.run_command.annotations).toMatchObject({
         readOnlyHint: false,
         destructiveHint: true,
       });
@@ -335,7 +287,7 @@ describe('createServer', () => {
 
       mockFanOut.mockResolvedValue([{ deviceId: 'Router-01', success: true, data: '' }]);
 
-      await tools['ros-command'].handler({ target: 'all', command: '/system/reboot' }, {});
+      await tools.run_command.handler({ target: 'all', command: '/system/reboot' }, {});
 
       expect(mockFanOut).toHaveBeenCalledOnce();
       expect(mockResolveCredentials).not.toHaveBeenCalled();
@@ -348,7 +300,7 @@ describe('createServer', () => {
           _registeredTools: Record<string, { handler: (...args: unknown[]) => Promise<unknown> }>;
         }
       )._registeredTools;
-      const handler = tools['ros-command'].handler;
+      const handler = tools.run_command.handler;
 
       mockFanOut.mockResolvedValue([
         { deviceId: 'Router-01', success: true, data: 'identity: MikroTik' },
@@ -372,7 +324,7 @@ describe('createServer', () => {
           _registeredTools: Record<string, { handler: (...args: unknown[]) => Promise<unknown> }>;
         }
       )._registeredTools;
-      const handler = tools['ros-command'].handler;
+      const handler = tools.run_command.handler;
 
       mockFanOut.mockResolvedValue([]);
 
@@ -394,7 +346,7 @@ describe('createServer', () => {
           _registeredTools: Record<string, { handler: (...args: unknown[]) => Promise<unknown> }>;
         }
       )._registeredTools;
-      const handler = tools['ros-command'].handler;
+      const handler = tools.run_command.handler;
 
       const mockResults = [
         { deviceId: 'Router-01', success: true, data: 'identity: MikroTik' },
@@ -405,7 +357,7 @@ describe('createServer', () => {
       const result = await handler({ target: 'all', command: '/system/identity/print' }, {});
 
       expect(result).toEqual({
-        content: [{ type: 'text', text: JSON.stringify(mockResults, null, 2) }],
+        content: [{ type: 'text', text: JSON.stringify(mockResults) }],
       });
     });
   });

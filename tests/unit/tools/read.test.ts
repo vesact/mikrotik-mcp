@@ -1,0 +1,67 @@
+import { describe, expect, it, vi } from 'vitest';
+import { REDACTED } from '../../../src/tools/output.js';
+import { readSection, SECTIONS } from '../../../src/tools/read.js';
+import type { DeviceCredential, DeviceTransport } from '../../../src/types/index.js';
+
+const cred: DeviceCredential = {
+  deviceId: 'R1',
+  username: 'admin',
+  password: 'pw',
+  hostname: '192.0.2.1',
+  notes: '',
+};
+
+function transportReturning(records: Record<string, string>[]): DeviceTransport {
+  return { query: vi.fn().mockResolvedValue(records), execute: vi.fn(), raw: vi.fn() };
+}
+
+describe('SECTIONS', () => {
+  it('maps every section to a RouterOS REST path', () => {
+    for (const sections of Object.values(SECTIONS)) {
+      for (const section of Object.values(sections)) {
+        expect(section.path).toMatch(/^\/[a-z0-9/-]+$/);
+      }
+    }
+  });
+
+  it('keeps every v3 read as a section', () => {
+    const count = Object.values(SECTIONS).reduce((n, s) => n + Object.keys(s).length, 0);
+    // v3 had 50 read tools besides device-list: log-get is now get_logs, interface-stats
+    // returned the same data as interface-list, and system resource is new: 50 - 2 + 1.
+    expect(count).toBe(49);
+  });
+});
+
+describe('readSection', () => {
+  it('returns the first record of a single-record menu, cleaned', async () => {
+    const t = transportReturning([{ '.nextid': '*2', name: 'core-1' }]);
+    expect(await readSection(t, cred, SECTIONS.get_system.identity, 100)).toEqual({
+      name: 'core-1',
+    });
+    expect(t.query).toHaveBeenCalledWith(cred, '/system/identity');
+  });
+
+  it('returns an empty object when a single-record menu is empty', async () => {
+    expect(await readSection(transportReturning([]), cred, SECTIONS.get_ip.dns, 100)).toEqual({});
+  });
+
+  it('pages a list menu and redacts PPP passwords', async () => {
+    const t = transportReturning([
+      { '.id': '*1', name: 'alice', password: 'a-pass' },
+      { '.id': '*2', name: 'bob', password: 'b-pass' },
+    ]);
+    expect(await readSection(t, cred, SECTIONS.get_ppp.secrets, 1)).toEqual({
+      total: 2,
+      truncated: true,
+      items: [{ '.id': '*1', name: 'alice', password: REDACTED }],
+    });
+  });
+
+  it('redacts RADIUS shared secrets', async () => {
+    const t = transportReturning([{ address: '10.0.0.5', secret: 'radius-key' }]);
+    const out = (await readSection(t, cred, SECTIONS.get_ppp.radius, 10)) as {
+      items: Record<string, string>[];
+    };
+    expect(out.items[0].secret).toBe(REDACTED);
+  });
+});
