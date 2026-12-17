@@ -19,7 +19,7 @@ jobs:
       matrix:
         # Lowest version allowed by package.json engines. It is also the
         # active LTS the Docker image ships, so one leg covers both.
-        node-version: [26]
+        node-version: ['26.15.1']
     steps:
       - uses: actions/checkout@v7
 
