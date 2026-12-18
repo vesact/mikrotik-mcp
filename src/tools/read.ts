@@ -285,23 +285,27 @@ export function registerReadTools(
     'get_menu',
     {
       description:
-        'Read any other RouterOS menu by path, e.g. /ip/hotspot/walled-garden or /mpls/ldp. ' +
-        'Use when no get_* section covers it. Only reads; secrets are redacted.',
+        'Read any RouterOS menu by path, e.g. /mpls/ldp. where filters on the device: use it for ' +
+        'big tables (routes, connections). Only reads; known secret fields are redacted.',
       inputSchema: z
         .object({
           target: targetArg,
-          path: z.string().regex(MENU_PATH).describe('Menu path, as in the CLI with / separators'),
+          path: z.string().regex(MENU_PATH),
+          where: z.record(z.string().regex(/^[a-z0-9][a-z0-9.-]*$/), z.string()).optional(),
           limit: limitArg,
         })
         .strict(),
       annotations: READ,
     },
-    async ({ target, path, limit }) => {
+    async ({ target, path, where, limit }) => {
       const menu = normalizeMenuPath(path);
       const deps = { provider, transport, sessionId: randomUUID() };
       const results = await fanOut(deps, target, async (cred, d) => {
         // REST GET only ever prints: it cannot run a command such as /system/reboot.
-        const records = await d.transport.query(cred, menu);
+        const records =
+          where && d.transport.print
+            ? await d.transport.print(cred, menu, where)
+            : await d.transport.query(cred, menu);
         return page(records, limit ?? DEFAULT_LIMIT, 'start', menu);
       });
       return toolResult(results);

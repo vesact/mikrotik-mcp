@@ -24,6 +24,50 @@ describe('RestTransportImpl', () => {
     });
   });
 
+  describe('response size cap', () => {
+    it('refuses a body larger than maxResponseBytes', async () => {
+      const capped = new RestTransportImpl({
+        port: 8080,
+        scheme: 'http',
+        maxResponseBytes: 10,
+        fetchFn: (async () =>
+          new Response(JSON.stringify([{ name: 'a-long-enough-record' }]), {
+            status: 200,
+          })) as unknown as typeof fetch,
+      });
+      await expect(capped.query(credential, '/routing/route')).rejects.toThrow(/larger than/);
+    });
+
+    it('accepts a body within the cap', async () => {
+      const ok = new RestTransportImpl({
+        port: 8080,
+        scheme: 'http',
+        maxResponseBytes: 1000,
+        fetchFn: (async () =>
+          new Response(JSON.stringify([{ name: 'ether1' }]), {
+            status: 200,
+          })) as unknown as typeof fetch,
+      });
+      expect(await ok.query(credential, '/interface')).toEqual([{ name: 'ether1' }]);
+    });
+  });
+
+  describe('print()', () => {
+    it('filters on the device with .query and redacts', async () => {
+      fetchFn.mockResolvedValue({
+        ok: true,
+        status: 200,
+        json: () => Promise.resolve([{ name: 'wg0', 'private-key': 'k' }]),
+      });
+      const result = await transport.print(credential, '/interface/wireguard', { name: 'wg0' });
+      expect(result).toEqual([{ name: 'wg0', 'private-key': '[REDACTED]' }]);
+      const [url, init] = fetchFn.mock.calls[0];
+      expect(url).toBe('http://10.0.0.1:8080/rest/interface/wireguard/print');
+      expect(init.method).toBe('POST');
+      expect(JSON.parse(init.body)).toEqual({ '.query': ['name=wg0'] });
+    });
+  });
+
   describe('query()', () => {
     it('sends GET and returns RosRecord[]', async () => {
       const records = [

@@ -14,8 +14,15 @@ export interface RestTransportOptions {
   scheme?: string;
   /** Request timeout in milliseconds (default: ROUTEROS_TIMEOUT_MS or SSH_TIMEOUT_MS env or 10000). */
   timeoutMs?: number;
+  /** Largest response body accepted, in bytes (default: ROUTEROS_MAX_RESPONSE_BYTES or 32 MiB). */
+  maxResponseBytes?: number;
   /** Custom fetch implementation (injectable for testing). */
   fetchFn?: typeof fetch;
+}
+
+/** 2048 → "2 KiB", 33554432 → "32 MiB". */
+function formatBytes(n: number): string {
+  return n >= 1048576 ? `${Math.round(n / 1048576)} MiB` : `${Math.round(n / 1024)} KiB`;
 }
 
 export class RestTransportImpl implements DeviceTransport {
@@ -23,6 +30,7 @@ export class RestTransportImpl implements DeviceTransport {
   private readonly scheme: string;
   private readonly timeoutMs: number;
   private readonly fetchFn: typeof fetch;
+  private readonly maxResponseBytes: number;
 
   constructor(options?: RestTransportOptions) {
     this.port = options?.port ?? parseInt(process.env.ROUTEROS_REST_PORT ?? '443', 10);
@@ -31,17 +39,60 @@ export class RestTransportImpl implements DeviceTransport {
       options?.timeoutMs ??
       parseInt(process.env.ROUTEROS_TIMEOUT_MS ?? process.env.SSH_TIMEOUT_MS ?? '10000', 10);
     this.fetchFn = options?.fetchFn ?? fetch;
+    this.maxResponseBytes =
+      options?.maxResponseBytes ??
+      parseInt(process.env.ROUTEROS_MAX_RESPONSE_BYTES ?? String(32 * 1048576), 10);
   }
 
   async query(credential: DeviceCredential, path: string): Promise<RosRecord[]> {
     const url = this.buildUrl(credential.hostname, path);
     const response = await this.request(credential, url, 'GET');
-    const body = await response.json();
+    const body = await this.readJson(response, credential);
     // RouterOS returns a single object for singleton resources (e.g. /system/identity)
     const records = (Array.isArray(body) ? body : [body]) as RosRecord[];
     // RouterOS returns PPP passwords, RADIUS secrets and similar fields in
     // clear text to a full-permission account: none of them may reach the model.
     return records.map((r) => redactSecrets(r, path));
+  }
+
+  async print(
+    credential: DeviceCredential,
+    path: string,
+    where: Record<string, string>,
+  ): Promise<RosRecord[]> {
+    const url = this.buildUrl(credential.hostname, `${path.replace(/\/+$/, '')}/print`);
+    const query = Object.entries(where).map(([k, v]) => `${k}=${v}`);
+    const response = await this.request(credential, url, 'POST', { '.query': query });
+    const body = await this.readJson(response, credential);
+    const records = (Array.isArray(body) ? body : [body]) as RosRecord[];
+    return records.map((r) => redactSecrets(r, path));
+  }
+
+  /**
+   * Parse a JSON body, refusing more than maxResponseBytes: a full BGP table can
+   * be hundreds of MB, and the tools cap rows only after parsing.
+   */
+  private async readJson(response: Response, credential: DeviceCredential): Promise<unknown> {
+    const reader = response.body?.getReader();
+    if (!reader) return response.json();
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > this.maxResponseBytes) {
+        await reader.cancel();
+        throw new RestError(
+          credential.deviceId,
+          0,
+          `Response larger than ${formatBytes(this.maxResponseBytes)}; ` +
+            'filter it on the device with get_menu where',
+        );
+      }
+      chunks.push(value);
+    }
+    return JSON.parse(Buffer.concat(chunks).toString('utf8'));
   }
 
   async execute(
@@ -94,7 +145,7 @@ export class RestTransportImpl implements DeviceTransport {
     credential: DeviceCredential,
     url: string,
     method: string,
-    body?: Record<string, string>,
+    body?: Record<string, unknown>,
   ): Promise<Response> {
     const headers: Record<string, string> = {
       Authorization: `Basic ${btoa(`${credential.username}:${credential.password}`)}`,

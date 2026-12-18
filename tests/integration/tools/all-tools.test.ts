@@ -81,10 +81,16 @@ describe.skipIf(!shouldRun)('Integration: MCP tools against real device', () => 
         if (!result?.success) failures.push(`${tool.name}/${section}: ${result?.error}`);
       }
     }
-    // Menus whose hardware or package the device lacks (lcd, container, legacy
-    // wireless, …) answer "no such command or directory": absent, not broken.
-    const broken = failures.filter((f) => !f.includes('no such command or directory'));
-    expect(broken).toEqual([]);
+    // Sections that need hardware or a package the device may lack. Listed by
+    // name: filtering on the error text would also hide a misspelled path.
+    const optional = [
+      'get_system/lcd',
+      'get_system/containers',
+      'get_wireless/wireless',
+      'get_wireless/wireless-registrations',
+      'get_wireless/wireless-security-profiles',
+    ];
+    expect(failures.filter((f) => !optional.some((o) => f.startsWith(`${o}:`)))).toEqual([]);
   });
 
   it('reads the newest log entries', async () => {

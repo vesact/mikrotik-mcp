@@ -33,6 +33,22 @@ const MENU_SECRET_FIELDS: Readonly<Record<string, readonly string[]>> = {
   // SNMP v1/v2c community strings act as passwords.
   '/snmp': ['trap-community'],
   '/snmp/community': ['name'],
+  // Live SA keys: auth-key is caught by the global rule, enc-key is not.
+  '/ip/ipsec/installed-sa': ['enc-key'],
+  // Legacy wireless package (not on the 7.22.1 hEX the inventory came from;
+  // field names from the RouterOS manual).
+  '/interface/wireless/security-profiles': [
+    'static-key-0',
+    'static-key-1',
+    'static-key-2',
+    'static-key-3',
+    'static-sta-private-key',
+    'management-protection-key',
+  ],
+  '/interface/wireless/access-list': ['private-key'],
+  // Container environment variables commonly hold credentials (DB_PASSWORD=…).
+  '/container/envs': ['value'],
+  '/container/env': ['value'],
 };
 
 /** `/ip/ipsec/key/psk/*1?x=y` → `/ip/ipsec/key/psk`. */
@@ -45,7 +61,12 @@ export function menuOf(path: string): string {
 /** Whether `field` holds a credential in `menu` (a path from {@link menuOf}). */
 export function isSecretField(field: string, menu?: string): boolean {
   if (SECRET_FIELD.test(field)) return true;
-  return menu !== undefined && (MENU_SECRET_FIELDS[menu]?.includes(field) ?? false);
+  // REST also serves one record by name (/interface/wireguard/wg0), so a menu's
+  // rules apply to every path below it.
+  for (let m = menu; m; m = m.slice(0, m.lastIndexOf('/'))) {
+    if (MENU_SECRET_FIELDS[m]?.includes(field)) return true;
+  }
+  return false;
 }
 
 /**

@@ -33,7 +33,7 @@ It exposes **18 tools** (19 with a KeePass vault) covering system administration
 | `get_ipv6` | `section`: addresses, routes, neighbors, settings, nd, nd-prefixes, pools, dhcp-clients, dhcp-servers, dhcp-bindings, firewall-filter, firewall-nat, firewall-mangle, firewall-raw, firewall-address-list, firewall-connections | read-only |
 | `get_queues` | `section`: simple, tree, types, interface | read-only |
 | `get_logs` | Newest log entries, optional `topics` filter | read-only |
-| `get_menu` | Any other RouterOS menu by path (e.g. `/mpls/ldp`). REST `GET` only prints, so it cannot run a command | read-only |
+| `get_menu` | Any RouterOS menu by path (e.g. `/mpls/ldp`), optionally filtered on the device with `where` (field=value, all must match): use it for big tables such as a full BGP table. REST `GET` and `print` only read, so it cannot run a command | read-only |
 | `run_diagnostic` | `test`: ping, traceroute, bandwidth-test, torch, sniffer, profile, speed-test, mac-scan, ip-scan (50 s cap) | network action |
 | `send_wol` | Wake-on-LAN packet | network action |
 | `generate_traffic` | Traffic generator on an interface | network action |
@@ -42,6 +42,8 @@ It exposes **18 tools** (19 with a KeePass vault) covering system administration
 | `setup_device` | Bootstrap a fresh CHR VM and store its password (KeePass only) | destructive |
 
 Read output is shaped before it reaches the model: list sections return `{ total, truncated, items }` capped at `limit` rows per device (default 100, max 1000), credential fields (`password`, `secret`, pre-shared keys) are replaced by `[REDACTED]`, internal REST fields other than `.id` are dropped, and `run_command` output is cut at 20,000 characters per device.
+
+Redaction works on field names: every credential-like field found on RouterOS 7.22.1, plus per-menu rules (WireGuard keys, IPsec SA keys, SNMP communities, container environment values, legacy wireless keys). Free-text fields are returned as they are: a password typed into a script's `source`, a scheduler's `on-event` or a comment is not detected.
 
 Upgrading from 3.x: every tool was renamed or merged. See [docs/migration-v4.md](docs/migration-v4.md).
 
@@ -158,6 +160,7 @@ All configuration is via environment variables (see [`.env.example`](.env.exampl
 | `MCP_ALLOWED_HOSTS` | _(unset)_ | Comma-separated `host:port` allow-list for the `Host` header (DNS-rebinding protection) |
 | `MCP_ALLOWED_ORIGINS` | _(unset)_ | Comma-separated allow-list for the `Origin` header |
 | `READ_ONLY` | `false` | Expose only the tools annotated read-only |
+| `ROUTEROS_MAX_RESPONSE_BYTES` | `33554432` (32 MiB) | Largest REST response accepted; bigger ones fail with a hint to filter with `get_menu` `where` |
 | `TRACE_FILE` | _(unset)_ | Append every tool call and agent feedback to this JSON-lines file; adds `intent` and `send_feedback` (see [Learning from usage](#learning-from-usage)) |
 
 When either `MCP_ALLOWED_HOSTS` or `MCP_ALLOWED_ORIGINS` is set, the HTTP transports reject requests whose `Host`/`Origin` headers are not on the list. Leaving both unset disables the check and the server logs a warning at startup — the HTTP endpoint itself has no authentication, so see [SECURITY.md](SECURITY.md) before exposing it.
