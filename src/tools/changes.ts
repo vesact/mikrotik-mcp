@@ -38,11 +38,7 @@ export const changeSchema = z
     target: targetArg,
     path: z.string().regex(MENU_PATH),
     action: z.enum(ACTIONS),
-    id: z
-      .string()
-      .regex(RECORD_ID)
-      .optional()
-      .describe('.id from a get_* result; none for add or a one-record menu'),
+    id: z.string().regex(RECORD_ID).optional().describe('.id from get_*; none for add'),
     values: z
       .record(z.string().regex(FIELD), z.string())
       .optional()
@@ -53,7 +49,7 @@ export const changeSchema = z
       .min(1)
       .max(60)
       .optional()
-      .describe('Undo after N minutes unless confirmed (not for remove or secrets)'),
+      .describe('Auto-undo after N min unless confirmed'),
   })
   .strict();
 
@@ -255,9 +251,8 @@ export function registerChangeTools(
     'apply_change',
     {
       description:
-        'Add, set, remove, enable or disable a record on a RouterOS menu, then read it back. ' +
-        'Same arguments as preview_change; preview first. With rollbackMinutes the router undoes ' +
-        'it unless you then apply rollback.confirm.',
+        'Add, set, remove, enable or disable a record, then read it back. Preview first. ' +
+        'rollbackMinutes: the router undoes it unless you apply rollback.confirm.',
       inputSchema: changeSchema,
       annotations: DESTRUCTIVE,
     },

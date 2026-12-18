@@ -214,26 +214,17 @@ export function normalizeMenuPath(path: string): string {
 /** One sentence per tool; the section names are in the schema enum. */
 const DESCRIPTIONS: Record<keyof typeof SECTIONS, string> = {
   get_system:
-    'Read system state: identity, CPU/memory, clock, health, packages, users, scheduler, ' +
-    'scripts, logging, NTP, SNMP, files, disks, netwatch, containers.',
+    'Read system state: identity, CPU/memory, health, packages, users, scripts, NTP, SNMP, files.',
   get_interfaces:
-    'Read interfaces with traffic counters, ethernet, VLANs, bonding, bridges, tunnels, VRRP, ' +
-    'interface lists and neighbors.',
-  get_ip:
-    'Read IP addresses, ARP, routes, pools, services, DHCP, DNS, cloud, UPnP, SSH, proxy, ' +
-    'hotspot and VRFs.',
-  get_firewall:
-    'Read IPv4 firewall filter, NAT, mangle and raw rules, address lists, connections and ' +
-    'connection tracking.',
-  get_ppp:
-    'Read PPP profiles, secrets (passwords redacted), active sessions, AAA and RADIUS servers.',
-  get_routing: 'Read routing tables and rules, route filters, OSPF, BGP, BFD and RPKI state.',
-  get_vpn:
-    'Read WireGuard, IPsec, and L2TP/SSTP/OpenVPN/PPTP/PPPoE servers and clients. Keys redacted.',
-  get_wireless:
-    'Read wifi interfaces, clients, configurations, channels, access lists and CAPsMAN.',
-  get_ipv6: 'Read IPv6 addresses, routes, neighbors, ND, pools, DHCPv6 and the IPv6 firewall.',
-  get_queues: 'Read simple queues, queue trees, queue types and interface queues.',
+    'Read interfaces with counters, ethernet, VLANs, bonding, bridges, tunnels, neighbors.',
+  get_ip: 'Read IP addresses, ARP, routes, pools, services, DHCP, DNS, hotspot, VRFs.',
+  get_firewall: 'Read IPv4 firewall rules, address lists and connections.',
+  get_ppp: 'Read PPP profiles, secrets (redacted), sessions, AAA, RADIUS.',
+  get_routing: 'Read routing tables, rules, filters, OSPF, BGP, BFD, RPKI.',
+  get_vpn: 'Read WireGuard, IPsec and L2TP/SSTP/OpenVPN/PPTP/PPPoE. Keys redacted.',
+  get_wireless: 'Read wifi interfaces, clients, configurations, channels, CAPsMAN.',
+  get_ipv6: 'Read IPv6 addresses, routes, neighbors, ND, DHCPv6, firewall.',
+  get_queues: 'Read queues: simple, tree, types, interface.',
 };
 
 /** Fetch one section from one device: a cleaned record, or a capped list. */
