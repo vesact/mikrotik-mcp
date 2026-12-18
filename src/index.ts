@@ -17,6 +17,12 @@ import { SSEServerTransport } from '@modelcontextprotocol/sdk/server/sse.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { isInitializeRequest } from '@modelcontextprotocol/sdk/types.js';
+import {
+  BodyTimeoutError,
+  BodyTooLargeError,
+  bodyLimitsFromEnv,
+  readJsonBody,
+} from './http-body.js';
 import { createServer, envFlag } from './server.js';
 
 const transportType = process.env.MCP_TRANSPORT ?? 'stdio';
@@ -50,22 +56,11 @@ const dnsRebindingOptions =
 /** Active transports keyed by session ID */
 const transports: Record<string, StreamableHTTPServerTransport | SSEServerTransport> = {};
 
-/**
- * Parse JSON body from an incoming request (needed for the raw http module).
- */
+const bodyLimits = bodyLimitsFromEnv(process.env);
+
+/** Parse a JSON body within the size and time limits (see http-body.ts). */
 function parseJsonBody(req: IncomingMessage): Promise<unknown> {
-  return new Promise((resolve, reject) => {
-    const chunks: Buffer[] = [];
-    req.on('data', (c: Buffer) => chunks.push(c));
-    req.on('end', () => {
-      try {
-        resolve(JSON.parse(Buffer.concat(chunks).toString()));
-      } catch {
-        resolve(undefined);
-      }
-    });
-    req.on('error', reject);
-  });
+  return readJsonBody(req, bodyLimits);
 }
 
 async function main(): Promise<void> {
@@ -121,6 +116,23 @@ async function main(): Promise<void> {
       res.writeHead(404);
       res.end('Not found');
     } catch (error) {
+      if (error instanceof BodyTooLargeError || error instanceof BodyTimeoutError) {
+        // Answer, then drop the connection: the client may still be sending.
+        if (!res.headersSent) {
+          res.writeHead(error.status, { 'Content-Type': 'application/json', Connection: 'close' });
+          res.end(
+            JSON.stringify({
+              jsonrpc: '2.0',
+              error: { code: -32600, message: error.message },
+              id: null,
+            }),
+            () => req.socket.destroy(),
+          );
+        } else {
+          req.socket.destroy();
+        }
+        return;
+      }
       process.stderr.write(
         `[mikrotik-mcp] Request error: ${error instanceof Error ? error.message : String(error)}\n`,
       );
