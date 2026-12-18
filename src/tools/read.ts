@@ -102,8 +102,8 @@ export async function readSection(
   limit: number,
 ): Promise<RosRecord | ReturnType<typeof page>> {
   const records = await transport.query(cred, section.path);
-  if (section.single) return cleanRecord(records[0] ?? {});
-  return page(records, limit);
+  if (section.single) return cleanRecord(records[0] ?? {}, section.path);
+  return page(records, limit, 'start', section.path);
 }
 
 export function registerReadTools(
@@ -164,7 +164,7 @@ export function registerReadTools(
         const kept = pattern
           ? records.filter((r) => (r.topics ?? '').toLowerCase().includes(pattern))
           : records;
-        return page(kept, limit ?? DEFAULT_LIMIT, 'end');
+        return page(kept, limit ?? DEFAULT_LIMIT, 'end', '/log');
       });
       return toolResult(results);
     },

@@ -3,7 +3,7 @@
  * No other module may use fetch against device IPs (architectural boundary).
  */
 
-import { redactSecrets } from '../parsers.js';
+import { redactSecrets } from '../redaction.js';
 import type { DeviceCredential, DeviceTransport, RosRecord } from '../types/index.js';
 import { RestError } from '../types/index.js';
 
@@ -41,7 +41,7 @@ export class RestTransportImpl implements DeviceTransport {
     const records = (Array.isArray(body) ? body : [body]) as RosRecord[];
     // RouterOS returns PPP passwords, RADIUS secrets and similar fields in
     // clear text to a full-permission account: none of them may reach the model.
-    return records.map(redactSecrets);
+    return records.map((r) => redactSecrets(r, path));
   }
 
   async execute(

@@ -45,6 +45,18 @@ describe('RestTransportImpl', () => {
       expect(result).toEqual(records);
     });
 
+    it('applies per-menu redaction from the queried path', async () => {
+      fetchFn.mockResolvedValue({
+        ok: true,
+        status: 200,
+        json: () =>
+          Promise.resolve([{ name: 'wg0', 'private-key': 'aGVsbG8=', 'public-key': 'cHVi' }]),
+      });
+      expect(await transport.query(credential, '/interface/wireguard')).toEqual([
+        { name: 'wg0', 'private-key': '[REDACTED]', 'public-key': 'cHVi' },
+      ]);
+    });
+
     it('redacts credential fields RouterOS returns in clear text', async () => {
       fetchFn.mockResolvedValue({
         ok: true,

@@ -247,24 +247,8 @@ export function parseTabularRecords(raw: string): Record<string, string>[] {
 // ---------------------------------------------------------------------------
 export const REDACTED_FIELDS = new Set(['secret', 'password']);
 
-/**
- * Field names whose value is a credential, in RouterOS REST output: matches
- * `password`, `secret`, `ipsec-secret`, `passphrase`, `wpa2-pre-shared-key`;
- * leaves flags such as the certificate `private-key` (a yes/no) alone.
- */
-const SECRET_FIELD = /(^|-)(password|secret|passphrase|pre-shared-key)$/;
-
-/**
- * Replace credential values in a raw REST record with `[REDACTED]`. Empty
- * values stay empty, so "no password set" remains visible.
- */
-export function redactSecrets(record: Record<string, string>): Record<string, string> {
-  const out: Record<string, string> = {};
-  for (const [key, value] of Object.entries(record)) {
-    out[key] = SECRET_FIELD.test(key) && value !== '' ? '[REDACTED]' : value;
-  }
-  return out;
-}
+// Credential redaction moved to redaction.ts (menu-aware since 4.1).
+export { redactSecrets } from './redaction.js';
 
 // ---------------------------------------------------------------------------
 // Helpers
