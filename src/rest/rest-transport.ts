@@ -2,6 +2,8 @@
  * REST transport layer — sole owner of HTTP connections to RouterOS devices.
  * No other module may use fetch against device IPs (architectural boundary).
  */
+
+import { redactSecrets } from '../parsers.js';
 import type { DeviceCredential, DeviceTransport, RosRecord } from '../types/index.js';
 import { RestError } from '../types/index.js';
 
@@ -36,8 +38,10 @@ export class RestTransportImpl implements DeviceTransport {
     const response = await this.request(credential, url, 'GET');
     const body = await response.json();
     // RouterOS returns a single object for singleton resources (e.g. /system/identity)
-    if (Array.isArray(body)) return body as RosRecord[];
-    return [body as RosRecord];
+    const records = (Array.isArray(body) ? body : [body]) as RosRecord[];
+    // RouterOS returns PPP passwords, RADIUS secrets and similar fields in
+    // clear text to a full-permission account: none of them may reach the model.
+    return records.map(redactSecrets);
   }
 
   async execute(

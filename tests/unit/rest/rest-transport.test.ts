@@ -45,6 +45,48 @@ describe('RestTransportImpl', () => {
       expect(result).toEqual(records);
     });
 
+    it('redacts credential fields RouterOS returns in clear text', async () => {
+      fetchFn.mockResolvedValue({
+        ok: true,
+        status: 200,
+        json: () =>
+          Promise.resolve([
+            { '.id': '*1', name: 'vpn-user', password: 'dummy-pass-123', service: 'pppoe' },
+            { '.id': '*2', address: '10.0.0.5', secret: 'radius-key' },
+            { name: 'wifi', 'wpa2-pre-shared-key': 'psk', passphrase: 'p', 'ipsec-secret': 'k' },
+            { name: 'no-pass', password: '' },
+            { name: 'cert', 'private-key': 'true' },
+          ]),
+      });
+
+      const result = await transport.query(credential, '/ppp/secret');
+
+      expect(result).toEqual([
+        { '.id': '*1', name: 'vpn-user', password: '[REDACTED]', service: 'pppoe' },
+        { '.id': '*2', address: '10.0.0.5', secret: '[REDACTED]' },
+        {
+          name: 'wifi',
+          'wpa2-pre-shared-key': '[REDACTED]',
+          passphrase: '[REDACTED]',
+          'ipsec-secret': '[REDACTED]',
+        },
+        { name: 'no-pass', password: '' },
+        { name: 'cert', 'private-key': 'true' },
+      ]);
+      expect(JSON.stringify(result)).not.toContain('dummy-pass-123');
+    });
+
+    it('redacts a single-object response too', async () => {
+      fetchFn.mockResolvedValue({
+        ok: true,
+        status: 200,
+        json: () => Promise.resolve({ 'use-radius': 'no', secret: 'x' }),
+      });
+      expect(await transport.query(credential, '/ppp/aaa')).toEqual([
+        { 'use-radius': 'no', secret: '[REDACTED]' },
+      ]);
+    });
+
     it('returns empty array for empty response', async () => {
       fetchFn.mockResolvedValue({
         ok: true,
