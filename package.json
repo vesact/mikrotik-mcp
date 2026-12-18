@@ -22,7 +22,8 @@
     "check": "biome check",
     "check:fix": "biome check --write",
     "ci": "biome ci",
-    "trace:report": "node scripts/trace-report.mjs"
+    "trace:report": "node scripts/trace-report.mjs",
+    "coverage:menus": "node scripts/menu-coverage.mjs"
   },
   "repository": {
     "type": "git",
