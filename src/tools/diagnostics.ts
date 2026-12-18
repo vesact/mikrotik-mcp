@@ -1,414 +1,217 @@
 /**
- * Network Diagnostics tools — ping, traceroute, bandwidth-test, torch,
- * packet-sniffer, profile, netwatch, fetch, speed-test, wol, mac-scan, ip-scan, traffic-gen.
- * RouterOS sections: /ping, /tool
+ * Network action tools. They change no configuration but make the device send
+ * traffic or act on other hosts, so READ_ONLY mode withholds them.
+ *
+ * - run_diagnostic: measurements (ping, traceroute, torch, scans, …)
+ * - fetch_file:     downloads a URL onto the device (can overwrite a file)
+ * - send_wol:       wakes another machine
+ * - generate_traffic: floods an interface with test traffic
+ *
+ * They stay separate tools so a client can approve each kind on its own.
+ * Durations are capped at 50 s to stay inside the 60 s REST timeout.
  */
 
 import { randomUUID } from 'node:crypto';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { fanOut } from '../fan-out.js';
-import { normalizeRecord, parseDetailRecords } from '../parsers.js';
-import type { CredentialProvider, DeviceTransport, ToolDeps } from '../types/index.js';
+import type { CredentialProvider, DeviceTransport } from '../types/index.js';
+import { DESTRUCTIVE, NETWORK_ACTION, targetArg } from './common.js';
+import { toolError, toolResult } from './output.js';
 
-// ---------------------------------------------------------------------------
-// Constants
-// ---------------------------------------------------------------------------
+/** Longest run, in seconds, that fits the 60 s REST timeout. */
+export const MAX_DURATION = 50;
 
-/** Maximum duration (seconds) for long-running commands to stay within 60s REST timeout. */
-const MAX_REST_DURATION = '50';
+type DiagnosticArgs = {
+  address?: string;
+  count?: number;
+  interface?: string;
+  duration?: number;
+  protocol?: 'tcp' | 'udp';
+  addressRange?: string;
+};
 
-/** Clamp a duration string to the REST-safe maximum. */
-function clampDuration(dur: string, max = MAX_REST_DURATION): string {
-  const n = parseInt(dur, 10);
-  const m = parseInt(max, 10);
-  if (Number.isNaN(n) || n > m) return max;
-  return String(n);
+/** A diagnostic: its REST path, the argument it cannot run without, and its request body. */
+type Diagnostic = {
+  path: string;
+  requires?: keyof DiagnosticArgs;
+  body: (a: DiagnosticArgs) => Record<string, string>;
+};
+
+const dur = (a: DiagnosticArgs, fallback: number): string =>
+  String(Math.min(a.duration ?? fallback, MAX_DURATION));
+
+/** Drop unset keys so RouterOS only receives the arguments that were given. */
+function defined(body: Record<string, string | undefined>): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(body).filter((e): e is [string, string] => e[1] !== undefined),
+  );
 }
 
-// ---------------------------------------------------------------------------
-// Parsers (kept for SSH fallback compatibility)
-// ---------------------------------------------------------------------------
-
-/** Parse ping output — RouterOS outputs line-by-line then summary */
-export function parsePing(raw: string): {
-  sent: number;
-  received: number;
-  packetLoss: string;
-  minRtt: string;
-  avgRtt: string;
-  maxRtt: string;
-} {
-  const result = { sent: 0, received: 0, packetLoss: '', minRtt: '', avgRtt: '', maxRtt: '' };
-  const sentMatch = raw.match(/sent=(\d+)/);
-  const recvMatch = raw.match(/received=(\d+)/);
-  const lossMatch = raw.match(/packet-loss=(\d+%)/);
-  const minMatch = raw.match(/min-rtt=(\S+)/);
-  const avgMatch = raw.match(/avg-rtt=(\S+)/);
-  const maxMatch = raw.match(/max-rtt=(\S+)/);
-  if (sentMatch) result.sent = parseInt(sentMatch[1], 10);
-  if (recvMatch) result.received = parseInt(recvMatch[1], 10);
-  if (lossMatch) result.packetLoss = lossMatch[1];
-  if (minMatch) result.minRtt = minMatch[1];
-  if (avgMatch) result.avgRtt = avgMatch[1];
-  if (maxMatch) result.maxRtt = maxMatch[1];
-  return result;
-}
-
-/** Parse traceroute output — RouterOS tabular format with Columns header */
-export function parseTraceroute(raw: string): Array<{
-  hop: string;
-  address: string;
-  loss: string;
-  sent: string;
-  lastRtt: string;
-  avgRtt: string;
-  bestRtt: string;
-  worstRtt: string;
-}> {
-  const hops: Array<{
-    hop: string;
-    address: string;
-    loss: string;
-    sent: string;
-    lastRtt: string;
-    avgRtt: string;
-    bestRtt: string;
-    worstRtt: string;
-  }> = [];
-  for (const line of raw.split('\n')) {
-    // Match: hop#  address  loss  sent  last  avg  best  worst  [std-dev]
-    const m = line.match(/^\s*(\d+)\s+(\S+)\s+(\S+)\s+(\S+)\s+(\S+)\s+(\S+)\s+(\S+)\s+(\S+)/);
-    if (m) {
-      hops.push({
-        hop: m[1],
-        address: m[2],
-        loss: m[3],
-        sent: m[4],
-        lastRtt: m[5],
-        avgRtt: m[6],
-        bestRtt: m[7],
-        worstRtt: m[8],
-      });
-    }
-  }
-  return hops;
-}
-
-/** Parse netwatch entries */
-export function parseNetwatch(raw: string): Record<string, unknown>[] {
-  return parseDetailRecords(raw).map(normalizeRecord);
-}
-
-// ---------------------------------------------------------------------------
-// Tool registration
-// ---------------------------------------------------------------------------
+export const DIAGNOSTICS: Record<string, Diagnostic> = {
+  ping: {
+    path: '/ping',
+    requires: 'address',
+    body: (a) => ({ address: a.address ?? '', count: String(a.count ?? 4) }),
+  },
+  traceroute: {
+    path: '/tool/traceroute',
+    requires: 'address',
+    body: (a) => ({ address: a.address ?? '', count: '1', 'use-dns': 'no' }),
+  },
+  'bandwidth-test': {
+    path: '/tool/bandwidth-test',
+    requires: 'address',
+    body: (a) => defined({ address: a.address, protocol: a.protocol, duration: dur(a, 10) }),
+  },
+  torch: {
+    path: '/tool/torch',
+    requires: 'interface',
+    body: (a) => ({ interface: a.interface ?? '', duration: dur(a, 5) }),
+  },
+  sniffer: {
+    path: '/tool/sniffer/quick',
+    body: (a) => defined({ interface: a.interface, duration: dur(a, 5) }),
+  },
+  profile: { path: '/tool/profile', body: (a) => ({ duration: dur(a, 5) }) },
+  'speed-test': { path: '/tool/speed-test', body: () => ({}) },
+  'mac-scan': {
+    path: '/tool/mac-scan',
+    requires: 'interface',
+    body: (a) => ({ interface: a.interface ?? '', duration: dur(a, 5) }),
+  },
+  'ip-scan': {
+    path: '/tool/ip-scan',
+    requires: 'addressRange',
+    body: (a) =>
+      defined({ 'address-range': a.addressRange, interface: a.interface, duration: dur(a, 5) }),
+  },
+};
 
 export function registerDiagnosticTools(
   server: McpServer,
   provider: CredentialProvider,
   transport: DeviceTransport,
 ): void {
-  // --- tools-ping ---
-  server.registerTool(
-    'tools-ping',
-    {
-      description: 'Ping a target from one or all devices',
-      inputSchema: {
-        target: z.string().describe("Device ID, comma-separated IDs, or 'all'"),
-        address: z.string().describe('IP or hostname to ping'),
-        count: z.string().optional().describe('Number of pings (default 4)'),
-      },
-    },
-    async ({ target, address, count }) => {
-      const deps: ToolDeps = { provider, transport, sessionId: randomUUID() };
-      const c = count ?? '4';
-      const results = await fanOut(deps, target, async (cred, d) => {
-        return d.transport.execute(cred, '/ping', { address, count: c });
-      });
-      return { content: [{ type: 'text' as const, text: JSON.stringify(results, null, 2) }] };
-    },
-  );
+  const tests = Object.keys(DIAGNOSTICS) as [string, ...string[]];
 
-  // --- tools-traceroute ---
   server.registerTool(
-    'tools-traceroute',
-    {
-      description: 'Run traceroute from a device',
-      inputSchema: {
-        target: z.string().describe('Device ID'),
-        address: z.string().describe('IP or hostname to trace'),
-      },
-    },
-    async ({ target, address }) => {
-      const deps: ToolDeps = { provider, transport, sessionId: randomUUID() };
-      const results = await fanOut(deps, target, async (cred, d) => {
-        return d.transport.execute(cred, '/tool/traceroute', {
-          address,
-          count: '1',
-          'use-dns': 'no',
-        });
-      });
-      return { content: [{ type: 'text' as const, text: JSON.stringify(results, null, 2) }] };
-    },
-  );
-
-  // --- tools-bandwidth-test ---
-  server.registerTool(
-    'tools-bandwidth-test',
+    'run_diagnostic',
     {
       description:
-        'Run bandwidth test from a device to a target address (Note: REST transport has 60s timeout; duration capped to 50s)',
-      inputSchema: {
-        target: z.string().describe('Device ID'),
-        address: z.string().describe('Bandwidth test server address'),
-        protocol: z.string().optional().describe('Protocol: tcp or udp (default tcp)'),
-        duration: z
-          .string()
-          .optional()
-          .describe('Duration in seconds (default 10, max 50 for REST timeout safety)'),
-      },
+        'Run a network test from the device: ping, traceroute, bandwidth-test, torch, sniffer, ' +
+        'profile (CPU), speed-test, mac-scan or ip-scan. Runs are capped at 50 s.',
+      inputSchema: z
+        .object({
+          target: targetArg,
+          test: z.enum(tests),
+          address: z.string().optional().describe('Host or IP: ping, traceroute, bandwidth-test'),
+          count: z.number().int().min(1).max(100).optional().describe('Ping count (default 4)'),
+          interface: z
+            .string()
+            .optional()
+            .describe('Interface: torch, mac-scan; optional for sniffer, ip-scan'),
+          duration: z
+            .number()
+            .int()
+            .min(1)
+            .max(MAX_DURATION)
+            .optional()
+            .describe('Seconds (default 5, bandwidth-test 10)'),
+          protocol: z.enum(['tcp', 'udp']).optional().describe('bandwidth-test protocol'),
+          addressRange: z.string().optional().describe('CIDR for ip-scan, e.g. 10.0.0.0/24'),
+        })
+        .strict(),
+      annotations: NETWORK_ACTION,
     },
-    async ({ target, address, protocol, duration }) => {
-      const deps: ToolDeps = { provider, transport, sessionId: randomUUID() };
-      const args: Record<string, string> = { address };
-      if (protocol) args.protocol = protocol;
-      args.duration = clampDuration(duration ?? '10');
-      const results = await fanOut(deps, target, async (cred, d) => {
-        return d.transport.execute(cred, '/tool/bandwidth-test', args);
-      });
-      return { content: [{ type: 'text' as const, text: JSON.stringify(results, null, 2) }] };
+    async ({ target, test, ...args }) => {
+      const diag = DIAGNOSTICS[test];
+      if (diag.requires && args[diag.requires] === undefined) {
+        return toolError(`${test} needs the "${diag.requires}" argument.`);
+      }
+      const deps = { provider, transport, sessionId: randomUUID() };
+      const results = await fanOut(deps, target, (cred, d) =>
+        d.transport.execute(cred, diag.path, diag.body(args)),
+      );
+      return toolResult(results);
     },
   );
 
-  // --- tools-torch ---
   server.registerTool(
-    'tools-torch',
+    'fetch_file',
     {
       description:
-        'Run torch (traffic snapshot) on an interface (Note: REST transport has 60s timeout; duration capped to 50s)',
-      inputSchema: {
-        target: z.string().describe('Device ID'),
-        interface: z.string().describe('Interface name'),
-        duration: z
-          .string()
-          .optional()
-          .describe('Duration in seconds (default 5, max 50 for REST timeout safety)'),
-      },
-    },
-    async ({ target, interface: iface, duration }) => {
-      const deps: ToolDeps = { provider, transport, sessionId: randomUUID() };
-      const dur = clampDuration(duration ?? '5');
-      const results = await fanOut(deps, target, async (cred, d) => {
-        return d.transport.execute(cred, '/tool/torch', { interface: iface, duration: dur });
-      });
-      return { content: [{ type: 'text' as const, text: JSON.stringify(results, null, 2) }] };
-    },
-  );
-
-  // --- tools-packet-sniffer ---
-  server.registerTool(
-    'tools-packet-sniffer',
-    {
-      description:
-        'Run quick packet sniffer capture on a device (Note: REST transport has 60s timeout; duration capped to 50s)',
-      inputSchema: {
-        target: z.string().describe('Device ID'),
-        interface: z.string().optional().describe('Interface to capture on'),
-        duration: z
-          .string()
-          .optional()
-          .describe('Duration in seconds (default 5, max 50 for REST timeout safety)'),
-      },
-    },
-    async ({ target, interface: iface, duration }) => {
-      const deps: ToolDeps = { provider, transport, sessionId: randomUUID() };
-      const args: Record<string, string> = {};
-      if (iface) args.interface = iface;
-      args.duration = clampDuration(duration ?? '5');
-      const results = await fanOut(deps, target, async (cred, d) => {
-        return d.transport.execute(cred, '/tool/sniffer/quick', args);
-      });
-      return { content: [{ type: 'text' as const, text: JSON.stringify(results, null, 2) }] };
-    },
-  );
-
-  // --- tools-profile ---
-  server.registerTool(
-    'tools-profile',
-    {
-      description:
-        'Get CPU profile (top processes) on a device (Note: REST transport has 60s timeout; duration capped to 50s)',
-      inputSchema: {
-        target: z.string().describe('Device ID'),
-        duration: z
-          .string()
-          .optional()
-          .describe('Duration in seconds (default 5, max 50 for REST timeout safety)'),
-      },
-    },
-    async ({ target, duration }) => {
-      const deps: ToolDeps = { provider, transport, sessionId: randomUUID() };
-      const dur = clampDuration(duration ?? '5');
-      const results = await fanOut(deps, target, async (cred, d) => {
-        return d.transport.execute(cred, '/tool/profile', { duration: dur });
-      });
-      return { content: [{ type: 'text' as const, text: JSON.stringify(results, null, 2) }] };
-    },
-  );
-
-  // --- tools-netwatch-list ---
-  server.registerTool(
-    'tools-netwatch-list',
-    {
-      description: 'List Netwatch entries on one or all devices',
-      inputSchema: { target: z.string().describe("Device ID, comma-separated IDs, or 'all'") },
-    },
-    async ({ target }) => {
-      const deps: ToolDeps = { provider, transport, sessionId: randomUUID() };
-      const results = await fanOut(deps, target, async (cred, d) => {
-        return d.transport.query(cred, '/tool/netwatch');
-      });
-      return { content: [{ type: 'text' as const, text: JSON.stringify(results, null, 2) }] };
-    },
-  );
-
-  // --- tools-fetch ---
-  server.registerTool(
-    'tools-fetch',
-    {
-      description:
-        'Fetch a URL to a device (Note: REST transport has 60s timeout; large downloads may exceed this limit)',
-      inputSchema: {
-        target: z.string().describe('Device ID'),
-        url: z.string().describe('URL to fetch'),
-        dstPath: z.string().optional().describe('Destination file path on device'),
-      },
+        'Download a URL onto the device with /tool fetch. Overwrites an existing file at dstPath. ' +
+        'Large downloads can exceed the 60 s REST timeout.',
+      inputSchema: z
+        .object({
+          target: targetArg,
+          url: z.string().describe('URL to download'),
+          dstPath: z.string().optional().describe('File path on the device'),
+        })
+        .strict(),
+      annotations: DESTRUCTIVE,
     },
     async ({ target, url, dstPath }) => {
-      const deps: ToolDeps = { provider, transport, sessionId: randomUUID() };
-      const args: Record<string, string> = { url };
-      if (dstPath) args['dst-path'] = dstPath;
-      const results = await fanOut(deps, target, async (cred, d) => {
-        return d.transport.execute(cred, '/tool/fetch', args);
-      });
-      return { content: [{ type: 'text' as const, text: JSON.stringify(results, null, 2) }] };
+      const deps = { provider, transport, sessionId: randomUUID() };
+      const body = defined({ url, 'dst-path': dstPath });
+      const results = await fanOut(deps, target, (cred, d) =>
+        d.transport.execute(cred, '/tool/fetch', body),
+      );
+      return toolResult(results);
     },
   );
 
-  // --- tools-speed-test ---
   server.registerTool(
-    'tools-speed-test',
+    'send_wol',
     {
-      description: 'Run speed test from a device (Note: REST transport has 60s timeout)',
-      inputSchema: { target: z.string().describe('Device ID') },
-    },
-    async ({ target }) => {
-      const deps: ToolDeps = { provider, transport, sessionId: randomUUID() };
-      const results = await fanOut(deps, target, async (cred, d) => {
-        return d.transport.execute(cred, '/tool/speed-test', {});
-      });
-      return { content: [{ type: 'text' as const, text: JSON.stringify(results, null, 2) }] };
-    },
-  );
-
-  // --- tools-wol ---
-  server.registerTool(
-    'tools-wol',
-    {
-      description: 'Send Wake-on-LAN packet from a device',
-      inputSchema: {
-        target: z.string().describe('Device ID'),
-        mac: z.string().describe('MAC address to wake'),
-        interface: z.string().optional().describe('Interface to send WoL on'),
-      },
+      description: 'Send a Wake-on-LAN packet from the device to a MAC address.',
+      inputSchema: z
+        .object({
+          target: targetArg,
+          mac: z.string().describe('MAC address to wake'),
+          interface: z.string().optional().describe('Interface to send on'),
+        })
+        .strict(),
+      annotations: { ...NETWORK_ACTION, idempotentHint: true },
     },
     async ({ target, mac, interface: iface }) => {
-      const deps: ToolDeps = { provider, transport, sessionId: randomUUID() };
-      const args: Record<string, string> = { mac };
-      if (iface) args.interface = iface;
+      const deps = { provider, transport, sessionId: randomUUID() };
       const results = await fanOut(deps, target, async (cred, d) => {
-        await d.transport.execute(cred, '/tool/wol', args);
-        return { success: true };
+        await d.transport.execute(cred, '/tool/wol', defined({ mac, interface: iface }));
+        return { sent: true };
       });
-      return { content: [{ type: 'text' as const, text: JSON.stringify(results, null, 2) }] };
+      return toolResult(results);
     },
   );
 
-  // --- tools-mac-scan ---
   server.registerTool(
-    'tools-mac-scan',
+    'generate_traffic',
     {
       description:
-        'Scan for MAC addresses on an interface (Note: REST transport has 60s timeout; duration capped to 50s)',
-      inputSchema: {
-        target: z.string().describe('Device ID'),
-        interface: z.string().describe('Interface to scan'),
-        duration: z
-          .string()
-          .optional()
-          .describe('Duration in seconds (default 5, max 50 for REST timeout safety)'),
-      },
-    },
-    async ({ target, interface: iface, duration }) => {
-      const deps: ToolDeps = { provider, transport, sessionId: randomUUID() };
-      const dur = clampDuration(duration ?? '5');
-      const results = await fanOut(deps, target, async (cred, d) => {
-        return d.transport.execute(cred, '/tool/mac-scan', { interface: iface, duration: dur });
-      });
-      return { content: [{ type: 'text' as const, text: JSON.stringify(results, null, 2) }] };
-    },
-  );
-
-  // --- tools-ip-scan ---
-  server.registerTool(
-    'tools-ip-scan',
-    {
-      description:
-        'Scan for IP addresses in a range (Note: REST transport has 60s timeout; duration capped to 50s)',
-      inputSchema: {
-        target: z.string().describe('Device ID'),
-        addressRange: z.string().describe('IP range to scan (e.g., 10.0.0.0/24)'),
-        interface: z.string().optional().describe('Interface to scan from'),
-        duration: z
-          .string()
-          .optional()
-          .describe('Duration in seconds (default 5, max 50 for REST timeout safety)'),
-      },
-    },
-    async ({ target, addressRange, interface: iface, duration }) => {
-      const deps: ToolDeps = { provider, transport, sessionId: randomUUID() };
-      const dur = clampDuration(duration ?? '5');
-      const args: Record<string, string> = { 'address-range': addressRange, duration: dur };
-      if (iface) args.interface = iface;
-      const results = await fanOut(deps, target, async (cred, d) => {
-        return d.transport.execute(cred, '/tool/ip-scan', args);
-      });
-      return { content: [{ type: 'text' as const, text: JSON.stringify(results, null, 2) }] };
-    },
-  );
-
-  // --- tools-traffic-gen ---
-  server.registerTool(
-    'tools-traffic-gen',
-    {
-      description: 'Start traffic generator on a device (Note: REST transport has 60s timeout)',
-      inputSchema: {
-        target: z.string().describe('Device ID'),
-        interface: z.string().describe('Interface to generate traffic on'),
-        packetSize: z.string().optional().describe('Packet size in bytes'),
-        mbps: z.string().optional().describe('Target Mbps'),
-      },
+        'Start the traffic generator on an interface. It loads the link and can disturb ' +
+        'production traffic.',
+      inputSchema: z
+        .object({
+          target: targetArg,
+          interface: z.string().describe('Interface to send on'),
+          packetSize: z.number().int().min(28).max(65535).optional().describe('Bytes per packet'),
+          mbps: z.number().positive().optional().describe('Target rate in Mbit/s'),
+        })
+        .strict(),
+      annotations: NETWORK_ACTION,
     },
     async ({ target, interface: iface, packetSize, mbps }) => {
-      const deps: ToolDeps = { provider, transport, sessionId: randomUUID() };
-      const args: Record<string, string> = { interface: iface };
-      if (packetSize) args['packet-size'] = packetSize;
-      if (mbps) args.mbps = mbps;
-      const results = await fanOut(deps, target, async (cred, d) => {
-        return d.transport.execute(cred, '/tool/traffic-generator/quick', args);
+      const deps = { provider, transport, sessionId: randomUUID() };
+      const body = defined({
+        interface: iface,
+        'packet-size': packetSize?.toString(),
+        mbps: mbps?.toString(),
       });
-      return { content: [{ type: 'text' as const, text: JSON.stringify(results, null, 2) }] };
+      const results = await fanOut(deps, target, (cred, d) =>
+        d.transport.execute(cred, '/tool/traffic-generator/quick', body),
+      );
+      return toolResult(results);
     },
   );
 }

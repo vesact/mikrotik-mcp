@@ -17,7 +17,7 @@ import { SSEServerTransport } from '@modelcontextprotocol/sdk/server/sse.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { isInitializeRequest } from '@modelcontextprotocol/sdk/types.js';
-import { createServer } from './server.js';
+import { createServer, envFlag } from './server.js';
 
 const transportType = process.env.MCP_TRANSPORT ?? 'stdio';
 const httpPort = parseInt(process.env.MCP_HTTP_PORT ?? '3000', 10);
@@ -39,7 +39,7 @@ const allowedOrigins = envList('MCP_ALLOWED_ORIGINS');
  *
  * The HTTP endpoint has no built-in authentication (see SECURITY.md). Without a
  * Host/Origin allow-list, any page in a browser on a machine that can reach the
- * listener can drive the full tool set — including `ros-command` — against the
+ * listener can drive the full tool set — including `run_command` — against the
  * fleet. Configure MCP_ALLOWED_HOSTS / MCP_ALLOWED_ORIGINS to close that path.
  */
 const dnsRebindingOptions =
@@ -173,6 +173,16 @@ async function main(): Promise<void> {
 // Streamable HTTP handlers
 // ═══════════════════════════════════════════════════════════════════════════
 
+/**
+ * `?read_only=true` on the MCP URL narrows that session to read-only tools.
+ * It only narrows: it cannot lift READ_ONLY=true. It is a scope, not access
+ * control: the HTTP endpoint has no authentication, so a caller can omit it.
+ */
+function sessionOptions(req: IncomingMessage): { readOnly: boolean } {
+  const url = new URL(req.url ?? '/', 'http://localhost');
+  return { readOnly: envFlag(url.searchParams.get('read_only')) };
+}
+
 async function handleStreamableHttp(req: IncomingMessage, res: ServerResponse): Promise<void> {
   const sessionId = req.headers['mcp-session-id'] as string | undefined;
   let transport: StreamableHTTPServerTransport | undefined;
@@ -209,7 +219,7 @@ async function handleStreamableHttp(req: IncomingMessage, res: ServerResponse): 
         if (sid) delete transports[sid];
       };
       transport = created;
-      const server = await createServer();
+      const server = await createServer(sessionOptions(req));
       await server.connect(transport);
       await transport.handleRequest(req, res, body);
       return;
@@ -245,7 +255,7 @@ async function handleStreamableHttp(req: IncomingMessage, res: ServerResponse): 
 // Legacy SSE handlers
 // ═══════════════════════════════════════════════════════════════════════════
 
-async function handleSseConnect(_req: IncomingMessage, res: ServerResponse): Promise<void> {
+async function handleSseConnect(req: IncomingMessage, res: ServerResponse): Promise<void> {
   const transport = new SSEServerTransport('/messages', res, dnsRebindingOptions);
   transports[transport.sessionId] = transport;
   process.stderr.write(`[mikrotik-mcp] SSE session: ${transport.sessionId}\n`);
@@ -254,7 +264,7 @@ async function handleSseConnect(_req: IncomingMessage, res: ServerResponse): Pro
     delete transports[transport.sessionId];
   });
 
-  const server = await createServer();
+  const server = await createServer(sessionOptions(req));
   await server.connect(transport);
 }
 

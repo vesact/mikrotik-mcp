@@ -177,7 +177,7 @@ npx @modelcontextprotocol/create-server mikrotik-mcp
 - Constants/env vars: `SCREAMING_SNAKE_CASE` — `KEEPASS_GROUP`, `SSH_TIMEOUT_MS`
 - Files: `kebab-case` — `ssh-transport.ts`, `keepass-client.ts`
 
-**MCP tool names:** `kebab-case` — `interface-list`, `ip-address-list`, `system-reboot`
+**MCP tool names:** `verb_noun` snake_case, one tool per area with a `section` argument — `get_ip`, `run_command` (since v4.0.0; see [migration-v4.md](migration-v4.md))
 
 **RouterOS section modules:** one file per RouterOS section — `interfaces.ts`, `bridge.ts`,
 `ip-address.ts`
