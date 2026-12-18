@@ -20,11 +20,8 @@ import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
 import { REDACTED } from './tools/output.js';
 
-export const intentArg = z
-  .string()
-  .max(300)
-  .optional()
-  .describe('Why you call this, in one sentence (logged)');
+/** Why the agent makes the call: explained in the server instructions; the schema says it is logged. */
+export const intentArg = z.string().max(300).optional().describe('(logged)');
 
 /** Argument names whose values never reach the trace file. */
 const SECRET_ARG = /password|secret|passphrase|key|token/i;

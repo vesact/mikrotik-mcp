@@ -161,10 +161,12 @@ describe('createServer', () => {
       'get_ipv6',
       'get_queues',
       'get_menu',
+      'preview_change',
     ];
 
     const EXCLUDED_TOOL_NAMES = [
       'run_command',
+      'apply_change',
       'setup_device',
       'run_diagnostic',
       'fetch_file',

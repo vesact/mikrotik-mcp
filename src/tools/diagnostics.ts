@@ -105,21 +105,12 @@ export function registerDiagnosticTools(
         .object({
           target: targetArg,
           test: z.enum(tests),
-          address: z.string().optional().describe('Host or IP: ping, traceroute, bandwidth-test'),
-          count: z.number().int().min(1).max(100).optional().describe('Ping count (default 4)'),
-          interface: z
-            .string()
-            .optional()
-            .describe('Interface: torch, mac-scan; optional for sniffer, ip-scan'),
-          duration: z
-            .number()
-            .int()
-            .min(1)
-            .max(MAX_DURATION)
-            .optional()
-            .describe('Seconds (default 5, bandwidth-test 10)'),
-          protocol: z.enum(['tcp', 'udp']).optional().describe('bandwidth-test protocol'),
-          addressRange: z.string().optional().describe('CIDR for ip-scan, e.g. 10.0.0.0/24'),
+          address: z.string().optional().describe('ping, traceroute, bandwidth-test'),
+          count: z.number().int().min(1).max(100).optional(),
+          interface: z.string().optional().describe('torch, mac-scan, sniffer, ip-scan'),
+          duration: z.number().int().min(1).max(MAX_DURATION).optional(),
+          protocol: z.enum(['tcp', 'udp']).optional(),
+          addressRange: z.string().optional().describe('ip-scan CIDR'),
         })
         .strict(),
       annotations: NETWORK_ACTION,

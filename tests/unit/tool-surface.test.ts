@@ -68,6 +68,8 @@ function enumOf(tool: Tool, prop: string): string[] {
 /** Arguments that satisfy every test of run_diagnostic and every other tool. */
 const FULL_ARGS: Record<string, Record<string, unknown>> = {
   get_menu: { path: '/mpls/ldp' },
+  preview_change: { path: '/ip/address', action: 'set', id: '*1', values: { comment: 'x' } },
+  apply_change: { path: '/ip/address', action: 'set', id: '*1', values: { comment: 'x' } },
   run_command: { command: '/system identity print' },
   run_diagnostic: { address: '192.0.2.9', interface: 'ether1', addressRange: '192.0.2.0/24' },
   fetch_file: { url: 'https://example.com/a.rsc' },
@@ -122,7 +124,7 @@ describe('tool surface', () => {
 
   it('marks exactly the configuration-changing tools as destructive', () => {
     const destructive = tools.filter((t) => t.annotations?.destructiveHint).map((t) => t.name);
-    expect(destructive.sort()).toEqual(['fetch_file', 'run_command']);
+    expect(destructive.sort()).toEqual(['apply_change', 'fetch_file', 'run_command']);
   });
 
   it('uses flat, strict input schemas', () => {
@@ -186,9 +188,9 @@ describe('tool surface', () => {
         calls++;
       }
     }
-    // list_devices, get_logs, get_menu, run_command, 9 diagnostics, fetch_file, send_wol,
-    // generate_traffic
-    expect(calls).toBe(16);
+    // list_devices, get_logs, get_menu, preview_change, apply_change, run_command,
+    // 9 diagnostics, fetch_file, send_wol, generate_traffic
+    expect(calls).toBe(18);
   });
 
   it('reports a missing required argument for a diagnostic as a tool error', async () => {

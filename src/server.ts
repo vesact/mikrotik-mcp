@@ -12,6 +12,7 @@ import { fanOut } from './fan-out.js';
 import { RestTransportImpl } from './rest/rest-transport.js';
 import { SshTransportImpl } from './ssh/ssh-transport.js';
 import { createTracer, intentArg, registerFeedbackTool, traceToolCalls } from './telemetry.js';
+import { registerChangeTools } from './tools/changes.js';
 import { DESTRUCTIVE, READ, targetArg } from './tools/common.js';
 import { registerDiagnosticTools } from './tools/diagnostics.js';
 import { capText, toolResult } from './tools/output.js';
@@ -48,7 +49,7 @@ export type ServerOptions = {
 function buildInstructions(readOnly: boolean, canSetup: boolean, tracing: boolean): string {
   const lines = [
     'Manages MikroTik RouterOS devices. Call list_devices first for device IDs.',
-    "Device tools take `target`: one ID, comma-separated IDs, or 'all'. Results come back per device; one failing device does not fail the others.",
+    "Device tools take `target`: one ID, comma-separated IDs, or 'all'. Results come back per device; one failing device does not fail the others. `limit` caps rows per device (default 100).",
     'Read state with the get_* tools (system, interfaces, ip, firewall, ppp, routing, vpn, wireless, ipv6, queues: pick a `section`) and get_logs; get_menu reads any other menu by path. Lists return {total, truncated, items}: if truncated, raise `limit`. Secrets are redacted.',
   ];
   if (readOnly) {
@@ -63,7 +64,7 @@ function buildInstructions(readOnly: boolean, canSetup: boolean, tracing: boolea
   }
   if (tracing) {
     lines.push(
-      'Fill `intent` on each call with why you make it. If a tool fails, returns something wrong or confusing, or you miss one, call send_feedback.',
+      'Fill `intent` on each call with why you make it (it is logged to the trace file). If a tool fails, returns something wrong or confusing, or you miss one, call send_feedback.',
     );
   }
   return lines.join('\n');
@@ -190,6 +191,7 @@ export async function createServer(options: ServerOptions = {}): Promise<McpServ
   );
 
   registerReadTools(server, provider, transport);
+  registerChangeTools(server, provider, transport);
   registerDiagnosticTools(server, provider, transport);
   registerSetupTools(server, provider, transport);
 
