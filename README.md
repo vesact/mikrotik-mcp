@@ -161,6 +161,8 @@ All configuration is via environment variables (see [`.env.example`](.env.exampl
 | `MCP_TRANSPORT` | `stdio` (`http` in the Docker image) | MCP transport |
 | `MCP_HTTP_PORT` | `3000` (`8000` in the Docker image) | HTTP listen port |
 | `MCP_HOST` | `0.0.0.0` | HTTP bind address |
+| `MCP_MAX_BODY_BYTES` | `1048576` (1 MiB) | Largest HTTP request body accepted; bigger ones get `413` |
+| `MCP_BODY_TIMEOUT_MS` | `30000` | Time allowed to receive a request body; slower ones get `408` |
 | `MCP_ALLOWED_HOSTS` | _(unset)_ | Comma-separated `host:port` allow-list for the `Host` header (DNS-rebinding protection) |
 | `MCP_ALLOWED_ORIGINS` | _(unset)_ | Comma-separated allow-list for the `Origin` header |
 | `READ_ONLY` | `false` | Expose only the tools annotated read-only |
