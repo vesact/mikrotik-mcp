@@ -24,7 +24,7 @@ export const intentArg = z
   .string()
   .max(300)
   .optional()
-  .describe('Why you are calling this, in one sentence (logged to improve this server)');
+  .describe('Why you call this, in one sentence');
 
 /** Argument names whose values never reach the trace file. */
 const SECRET_ARG = /password|secret|passphrase|key|token/i;

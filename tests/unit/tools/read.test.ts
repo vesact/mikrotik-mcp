@@ -24,11 +24,67 @@ describe('SECTIONS', () => {
     }
   });
 
-  it('keeps every v3 read as a section', () => {
-    const count = Object.values(SECTIONS).reduce((n, s) => n + Object.keys(s).length, 0);
-    // v3 had 50 read tools besides device-list: log-get is now get_logs, interface-stats
-    // returned the same data as interface-list, and system resource is new: 50 - 2 + 1.
-    expect(count).toBe(49);
+  // Sections are public API: a 4.x release may add sections, never drop or rename one.
+  const V4_0_SECTIONS: Record<string, string[]> = {
+    get_system: [
+      'identity',
+      'resource',
+      'clock',
+      'health',
+      'routerboard',
+      'watchdog',
+      'packages',
+      'license',
+      'history',
+      'note',
+      'lcd',
+      'certificates',
+      'users',
+      'scheduler',
+      'scripts',
+      'logging',
+      'ntp',
+      'snmp',
+      'files',
+      'netwatch',
+    ],
+    get_interfaces: [
+      'interfaces',
+      'list-members',
+      'bridges',
+      'bridge-ports',
+      'bridge-vlans',
+      'bridge-hosts',
+      'neighbors',
+    ],
+    get_ip: [
+      'addresses',
+      'arp',
+      'routes',
+      'pools',
+      'settings',
+      'services',
+      'dhcp-clients',
+      'dhcp-servers',
+      'dhcp-leases',
+      'dhcp-networks',
+      'dns',
+      'dns-static',
+    ],
+    get_firewall: ['filter', 'nat', 'mangle', 'address-list', 'connections'],
+    get_ppp: ['profiles', 'secrets', 'active', 'aaa', 'radius'],
+  };
+
+  it('keeps every 4.0 section name', () => {
+    for (const [tool, names] of Object.entries(V4_0_SECTIONS)) {
+      const sections = SECTIONS[tool as keyof typeof SECTIONS] as Record<string, { path: string }>;
+      for (const name of names) expect(sections, `${tool}/${name}`).toHaveProperty(name);
+    }
+  });
+
+  it('maps each RouterOS path to one section only', () => {
+    const paths = Object.values(SECTIONS).flatMap((s) => Object.values(s).map((x) => x.path));
+    expect(new Set(paths).size).toBe(paths.length);
   });
 });
 

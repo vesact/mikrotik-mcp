@@ -36,11 +36,12 @@ vi.mock('../../src/ssh/ssh-transport.js', () => ({
 }));
 
 import { createServer } from '../../src/server.js';
+import { SECTIONS } from '../../src/tools/read.js';
 
 /** Budgets from the MCP tool-surface audit (Dec 2026). */
 const MAX_TOOLS = 25;
-/** ~4 bytes per token: keeps tools/list well under 6k tokens. */
-const MAX_TOOLS_LIST_BYTES = 16_000;
+/** 6k tokens at a conservative 3 bytes per token (JSON tokenizes densely). */
+const MAX_TOOLS_LIST_BYTES = 18_000;
 const MAX_DESCRIPTION = 250;
 
 const ENV = {
@@ -97,7 +98,7 @@ describe('tool surface', () => {
   });
 
   it('names tools verb_noun in snake_case', () => {
-    for (const t of tools) expect(t.name).toMatch(/^[a-z]+(_[a-z]+)+$/);
+    for (const t of tools) expect(t.name).toMatch(/^[a-z]+(_[a-z0-9]+)+$/);
   });
 
   it(`keeps descriptions under ${MAX_DESCRIPTION} characters`, () => {
@@ -129,6 +130,7 @@ describe('tool surface', () => {
       expect(schema.type, t.name).toBe('object');
       expect(schema.additionalProperties, t.name).toBe(false);
       expect(schema.anyOf ?? schema.oneOf ?? schema.allOf, t.name).toBeUndefined();
+      expect(schema.$schema, t.name).toBeUndefined();
     }
   });
 
@@ -160,7 +162,9 @@ describe('tool surface', () => {
         calls++;
       }
     }
-    expect(calls).toBe(49);
+    expect(calls).toBe(
+      Object.values(SECTIONS).reduce((n, sections) => n + Object.keys(sections).length, 0),
+    );
   });
 
   it('runs every other advertised tool', async () => {

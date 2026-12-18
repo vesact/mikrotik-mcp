@@ -81,8 +81,10 @@ describe.skipIf(!shouldRun)('Integration: MCP tools against real device', () => 
         if (!result?.success) failures.push(`${tool.name}/${section}: ${result?.error}`);
       }
     }
-    // lcd and some hardware menus are absent on CHR; report them all at once.
-    expect(failures.filter((f) => !f.startsWith('get_system/lcd'))).toEqual([]);
+    // Menus whose hardware or package the device lacks (lcd, container, legacy
+    // wireless, …) answer "no such command or directory": absent, not broken.
+    const broken = failures.filter((f) => !f.includes('no such command or directory'));
+    expect(broken).toEqual([]);
   });
 
   it('reads the newest log entries', async () => {

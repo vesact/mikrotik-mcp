@@ -198,5 +198,28 @@ export async function createServer(options: ServerOptions = {}): Promise<McpServ
     traceToolCalls(server, tracer);
   }
 
+  trimToolList(server);
   return server;
+}
+
+type ListToolsHandler = (
+  request: unknown,
+  extra: unknown,
+) => Promise<{ tools: Array<{ inputSchema: Record<string, unknown> }> }>;
+
+/**
+ * Drop the `$schema` URI the SDK adds to every input schema: clients do not
+ * need it and it costs ~50 bytes per tool in a list read before every session.
+ * Relies on the SDK's handler map; the tool-surface test fails if it moves.
+ */
+function trimToolList(server: McpServer): void {
+  const handlers = (server.server as unknown as { _requestHandlers: Map<string, ListToolsHandler> })
+    ._requestHandlers;
+  const original = handlers.get('tools/list');
+  if (!original) throw new Error('tools/list handler not found');
+  handlers.set('tools/list', async (request, extra) => {
+    const result = await original(request, extra);
+    for (const tool of result.tools) delete tool.inputSchema.$schema;
+    return result;
+  });
 }
