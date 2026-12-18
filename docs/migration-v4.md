@@ -82,4 +82,4 @@ What to update:
 
 ## Security fix included
 
-In 3.x, `ppp-secrets-list` and `radius-list` said "passwords/secrets redacted", but the redaction only ran in the SSH output parsers, which the REST transport never calls. Whatever `password` or `secret` fields RouterOS returned over REST went to the model unredacted. 4.0 redacts credential fields on every read, whatever the transport.
+In 3.x, `ppp-secrets-list` and `radius-list` said "passwords/secrets redacted", but the redaction only ran in the SSH output parsers, which the REST transport never calls. RouterOS returns PPP passwords in clear text over REST (checked on RouterOS 7.22.1 with the `admin` account), so 3.x passed them to the model unredacted. RADIUS shared secrets took the same path. 4.0 redacts credential fields on every read, whatever the transport.
