@@ -86,9 +86,9 @@ describe.skipIf(!shouldRun)('Integration: MCP tools against real device', () => 
     const optional = [
       'get_system/lcd',
       'get_system/containers',
-      'get_wireless/wireless',
-      'get_wireless/wireless-registrations',
-      'get_wireless/wireless-security-profiles',
+      'get_wireless/legacy-wireless',
+      'get_wireless/legacy-wireless-registrations',
+      'get_wireless/legacy-wireless-security-profiles',
     ];
     expect(failures.filter((f) => !optional.some((o) => f.startsWith(`${o}:`)))).toEqual([]);
   });

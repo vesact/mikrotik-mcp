@@ -27,11 +27,11 @@ It exposes **22 tools** (23 with a KeePass vault) covering system administration
 | `get_ip` | `section`: addresses, arp, routes, pools, pool-used, settings, services, dhcp-clients, dhcp-servers, dhcp-leases, dhcp-networks, dhcp-options, dhcp-relays, dns, dns-static, dns-forwarders, dns-cache, cloud, upnp, ssh, traffic-flow, proxy, socks, hotspots, hotspot-active, hotspot-users, vrfs | read-only |
 | `get_firewall` | `section`: filter, nat, mangle, raw, address-list, connections, connection-tracking, layer7-protocols, service-ports | read-only |
 | `get_ppp` | `section`: profiles, secrets, active, aaa, radius | read-only |
-| `get_routing` | `section`: routes, tables, rules, filter-rules, ospf-instances, ospf-areas, ospf-interfaces, ospf-interface-templates, ospf-neighbors, ospf-lsa, bgp-connections, bgp-sessions, bgp-templates, bgp-advertisements, bfd-sessions, rpki | read-only |
+| `get_routing` | `section`: all-routes, tables, rules, filter-rules, ospf-instances, ospf-areas, ospf-interfaces, ospf-interface-templates, ospf-neighbors, ospf-lsa, bgp-connections, bgp-sessions, bgp-templates, bgp-advertisements, bfd-sessions, rpki | read-only |
 | `get_vpn` | `section`: wireguard, wireguard-peers, ipsec-peers, ipsec-identities, ipsec-policies, ipsec-proposals, ipsec-profiles, ipsec-active-peers, ipsec-installed-sa, l2tp-server, sstp-server, ovpn-server, pptp-server, pppoe-servers, l2tp-clients, sstp-clients, ovpn-clients, pptp-clients, pppoe-clients | read-only |
-| `get_wireless` | `section`: wifi, wifi-registrations, wifi-configurations, wifi-security, wifi-channels, wifi-access-list, wifi-radios, capsman, capsman-remote-caps, capsman-provisioning, wireless, wireless-registrations, wireless-security-profiles | read-only |
+| `get_wireless` | `section`: wifi, wifi-registrations, wifi-configurations, wifi-security, wifi-channels, wifi-access-list, wifi-radios, capsman, capsman-remote-caps, capsman-provisioning, legacy-wireless, legacy-wireless-registrations, legacy-wireless-security-profiles | read-only |
 | `get_ipv6` | `section`: addresses, routes, neighbors, settings, nd, nd-prefixes, pools, dhcp-clients, dhcp-servers, dhcp-bindings, firewall-filter, firewall-nat, firewall-mangle, firewall-raw, firewall-address-list, firewall-connections | read-only |
-| `get_queues` | `section`: simple, tree, types, interface | read-only |
+| `get_queues` | `section`: simple, tree, types, interface-queues | read-only |
 | `get_logs` | Newest log entries, optional `topics` filter | read-only |
 | `get_menu` | Any RouterOS menu by path (e.g. `/mpls/ldp`), optionally filtered on the device with `where` (field=value, all must match): use it for big tables such as a full BGP table. REST `GET` and `print` only read, so it cannot run a command | read-only |
 | `run_diagnostic` | `test`: ping, traceroute, bandwidth-test, torch, sniffer, profile, speed-test, mac-scan, ip-scan (50 s cap) | network action |
