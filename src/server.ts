@@ -49,7 +49,7 @@ function buildInstructions(readOnly: boolean, canSetup: boolean, tracing: boolea
   const lines = [
     'Manages MikroTik RouterOS devices. Call list_devices first for device IDs.',
     "Device tools take `target`: one ID, comma-separated IDs, or 'all'. Results come back per device; one failing device does not fail the others.",
-    'Read state with get_system, get_interfaces, get_ip, get_firewall, get_ppp (pick a `section`) and get_logs. Lists return {total, truncated, items}: if truncated, raise `limit`. Secrets are redacted.',
+    'Read state with the get_* tools (system, interfaces, ip, firewall, ppp, routing, vpn, wireless, ipv6, queues: pick a `section`) and get_logs; get_menu reads any other menu by path. Lists return {total, truncated, items}: if truncated, raise `limit`. Secrets are redacted.',
   ];
   if (readOnly) {
     lines.push('This server is read-only: no tool here can change a device or send traffic.');

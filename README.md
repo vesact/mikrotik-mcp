@@ -6,15 +6,15 @@
 
 An [MCP](https://modelcontextprotocol.io) (Model Context Protocol) server for managing fleets of [MikroTik RouterOS](https://mikrotik.com/software) devices from AI assistants such as Claude.
 
-It exposes **12 tools** (13 with a KeePass vault) covering system administration, interfaces, bridging, IP, firewall, DHCP/DNS, PPP, logs and diagnostics — all executed over the RouterOS **REST API**, with SSH reserved for free-form `run_command` execution. Device credentials are never passed through the model: they are resolved at runtime from a **KeePass vault**, environment variables, or a JSON inventory file.
+It exposes **18 tools** (19 with a KeePass vault) covering system administration, interfaces, bridging, IP, firewall, DHCP/DNS, PPP, routing, VPN, wireless, IPv6, queues, logs and diagnostics, plus a generic reader for any other RouterOS menu — all executed over the RouterOS **REST API**, with SSH reserved for free-form `run_command` execution. Device credentials are never passed through the model: they are resolved at runtime from a **KeePass vault**, environment variables, or a JSON inventory file.
 
 ## Highlights
 
 - **Fleet-aware by design** — every tool accepts a `target` of a single device ID, a comma-separated list (`R1,R2,R3`), or `all`. Commands fan out in parallel and return per-device results; one unreachable device never fails the batch.
 - **REST-first transport** — structured JSON from the RouterOS REST API (RouterOS v7.1+), no brittle terminal scraping. SSH is used only for the `run_command` escape hatch.
 - **Pluggable credential sources** — devices come from a KeePass `.kdbx` vault group, from environment variables, or from a JSON file. The LLM only ever sees device IDs, never passwords.
-- **Small, typed tool surface** — one read tool per area with a `section` argument, strict input schemas that reject unknown arguments, MCP annotations on every tool, server instructions, and capped, compact output. The whole tool list costs about 2.7k tokens.
-- **Enforced read-only mode** — `READ_ONLY=true` (or `?read_only=true` on an HTTP session) registers only the 7 tools annotated read-only, at the protocol level. Ideal for monitoring-only agent access. Approval of individual write calls is left to the MCP client, which is where it can actually be enforced (see [Write operations and approval](#write-operations-and-approval)).
+- **Small, typed tool surface** — one read tool per area with a `section` argument, strict input schemas that reject unknown arguments, MCP annotations on every tool, server instructions, and capped, compact output. The whole tool list costs about 4k tokens.
+- **Enforced read-only mode** — `READ_ONLY=true` (or `?read_only=true` on an HTTP session) registers only the 13 tools annotated read-only, at the protocol level. Ideal for monitoring-only agent access. Approval of individual write calls is left to the MCP client, which is where it can actually be enforced (see [Write operations and approval](#write-operations-and-approval)).
 - **Two MCP transports** — `stdio` for local clients (Claude Desktop, Claude Code) and Streamable HTTP (with legacy SSE fallback) for a shared team server.
 
 ## Tool overview
@@ -22,12 +22,18 @@ It exposes **12 tools** (13 with a KeePass vault) covering system administration
 | Tool | What it does | Annotations |
 |---|---|---|
 | `list_devices` | Managed device IDs, hosts and notes (never passwords) | read-only |
-| `get_system` | `section`: identity, resource (CPU/memory), clock, health, routerboard, watchdog, packages, license, history, note, lcd, certificates, users, scheduler, scripts, logging, ntp, snmp, files, netwatch | read-only |
-| `get_interfaces` | `section`: interfaces (with counters), list-members, bridges, bridge-ports, bridge-vlans, bridge-hosts, neighbors | read-only |
-| `get_ip` | `section`: addresses, arp, routes, pools, settings, services, dhcp-clients, dhcp-servers, dhcp-leases, dhcp-networks, dns, dns-static | read-only |
-| `get_firewall` | `section`: filter, nat, mangle, address-list, connections | read-only |
+| `get_system` | `section`: identity, resource, resource-cpu, clock, health, routerboard, routerboard-settings, device-mode, watchdog, packages, package-update, license, history, note, lcd, leds, certificates, users, user-groups, users-active, ssh-keys, scheduler, scripts, script-jobs, logging, logging-actions, ntp, ntp-server, snmp, snmp-communities, files, disks, netwatch, containers | read-only |
+| `get_interfaces` | `section`: interfaces, lists, list-members, ethernet, switch-ports, vlans, bonding, bridges, bridge-ports, bridge-vlans, bridge-hosts, bridge-filters, gre, eoip, ipip, vxlan, vrrp, macvlan, internet-detection, neighbors | read-only |
+| `get_ip` | `section`: addresses, arp, routes, pools, pool-used, settings, services, dhcp-clients, dhcp-servers, dhcp-leases, dhcp-networks, dhcp-options, dhcp-relays, dns, dns-static, dns-forwarders, dns-cache, cloud, upnp, ssh, traffic-flow, proxy, socks, hotspots, hotspot-active, hotspot-users, vrfs | read-only |
+| `get_firewall` | `section`: filter, nat, mangle, raw, address-list, connections, connection-tracking, layer7-protocols, service-ports | read-only |
 | `get_ppp` | `section`: profiles, secrets, active, aaa, radius | read-only |
+| `get_routing` | `section`: routes, tables, rules, filter-rules, ospf-instances, ospf-areas, ospf-interfaces, ospf-interface-templates, ospf-neighbors, ospf-lsa, bgp-connections, bgp-sessions, bgp-templates, bgp-advertisements, bfd-sessions, rpki | read-only |
+| `get_vpn` | `section`: wireguard, wireguard-peers, ipsec-peers, ipsec-identities, ipsec-policies, ipsec-proposals, ipsec-profiles, ipsec-active-peers, ipsec-installed-sa, l2tp-server, sstp-server, ovpn-server, pptp-server, pppoe-servers, l2tp-clients, sstp-clients, ovpn-clients, pptp-clients, pppoe-clients | read-only |
+| `get_wireless` | `section`: wifi, wifi-registrations, wifi-configurations, wifi-security, wifi-channels, wifi-access-list, wifi-radios, capsman, capsman-remote-caps, capsman-provisioning, wireless, wireless-registrations, wireless-security-profiles | read-only |
+| `get_ipv6` | `section`: addresses, routes, neighbors, settings, nd, nd-prefixes, pools, dhcp-clients, dhcp-servers, dhcp-bindings, firewall-filter, firewall-nat, firewall-mangle, firewall-raw, firewall-address-list, firewall-connections | read-only |
+| `get_queues` | `section`: simple, tree, types, interface | read-only |
 | `get_logs` | Newest log entries, optional `topics` filter | read-only |
+| `get_menu` | Any other RouterOS menu by path (e.g. `/mpls/ldp`). REST `GET` only prints, so it cannot run a command | read-only |
 | `run_diagnostic` | `test`: ping, traceroute, bandwidth-test, torch, sniffer, profile, speed-test, mac-scan, ip-scan (50 s cap) | network action |
 | `send_wol` | Wake-on-LAN packet | network action |
 | `generate_traffic` | Traffic generator on an interface | network action |
@@ -158,7 +164,7 @@ When either `MCP_ALLOWED_HOSTS` or `MCP_ALLOWED_ORIGINS` is set, the HTTP transp
 
 ### Read-only mode
 
-With `READ_ONLY=true` (also accepts `1`/`yes`/`on`), the server registers only the 7 tools annotated `readOnlyHint: true`: `list_devices` and the six `get_*` tools. `run_command`, `setup_device`, `fetch_file` and the network-action tools are never registered: they change state or make the device send traffic. The rule follows the annotations, and a tool without them is withheld, so a tool added later stays out until it is classified.
+With `READ_ONLY=true` (also accepts `1`/`yes`/`on`), the server registers only the 13 tools annotated `readOnlyHint: true`: `list_devices` and the six `get_*` tools. `run_command`, `setup_device`, `fetch_file` and the network-action tools are never registered: they change state or make the device send traffic. The rule follows the annotations, and a tool without them is withheld, so a tool added later stays out until it is classified.
 
 Over HTTP, a client can also narrow its own session by connecting to `/mcp?read_only=true` (or `/sse?read_only=true`). This only narrows: it cannot lift `READ_ONLY=true`. It is a scope, not access control: the HTTP endpoint has no authentication, so anyone who can reach it can connect without the parameter.
 

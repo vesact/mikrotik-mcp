@@ -67,6 +67,7 @@ function enumOf(tool: Tool, prop: string): string[] {
 
 /** Arguments that satisfy every test of run_diagnostic and every other tool. */
 const FULL_ARGS: Record<string, Record<string, unknown>> = {
+  get_menu: { path: '/mpls/ldp' },
   run_command: { command: '/system identity print' },
   run_diagnostic: { address: '192.0.2.9', interface: 'ether1', addressRange: '192.0.2.0/24' },
   fetch_file: { url: 'https://example.com/a.rsc' },
@@ -150,7 +151,9 @@ describe('tool surface', () => {
 
   it('runs every section of every get_* tool, redacted and capped', async () => {
     let calls = 0;
-    for (const t of tools.filter((x) => x.name.startsWith('get_') && x.name !== 'get_logs')) {
+    for (const t of tools.filter(
+      (x) => x.name.startsWith('get_') && !['get_logs', 'get_menu'].includes(x.name),
+    )) {
       for (const section of enumOf(t, 'section')) {
         const res = await client.callTool({ name: t.name, arguments: { target: 'R1', section } });
         expect(res.isError, `${t.name}/${section}`).toBeFalsy();
@@ -168,7 +171,9 @@ describe('tool surface', () => {
   });
 
   it('runs every other advertised tool', async () => {
-    const others = tools.filter((t) => !t.name.startsWith('get_') || t.name === 'get_logs');
+    const others = tools.filter(
+      (t) => !t.name.startsWith('get_') || ['get_logs', 'get_menu'].includes(t.name),
+    );
     let calls = 0;
     for (const t of others) {
       const variants = t.name === 'run_diagnostic' ? enumOf(t, 'test') : [undefined];
@@ -181,8 +186,9 @@ describe('tool surface', () => {
         calls++;
       }
     }
-    // list_devices, get_logs, run_command, 9 diagnostics, fetch_file, send_wol, generate_traffic
-    expect(calls).toBe(15);
+    // list_devices, get_logs, get_menu, run_command, 9 diagnostics, fetch_file, send_wol,
+    // generate_traffic
+    expect(calls).toBe(16);
   });
 
   it('reports a missing required argument for a diagnostic as a tool error', async () => {

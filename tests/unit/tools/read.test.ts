@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { REDACTED } from '../../../src/tools/output.js';
-import { readSection, SECTIONS } from '../../../src/tools/read.js';
+import { MENU_PATH, normalizeMenuPath, readSection, SECTIONS } from '../../../src/tools/read.js';
 import type { DeviceCredential, DeviceTransport } from '../../../src/types/index.js';
 
 const cred: DeviceCredential = {
@@ -119,5 +119,25 @@ describe('readSection', () => {
       items: Record<string, string>[];
     };
     expect(out.items[0].secret).toBe(REDACTED);
+  });
+});
+
+describe('get_menu path rules', () => {
+  it.each(['/ip/hotspot/walled-garden', 'mpls/ldp', '/routing/bgp/vpn/', '/interface/6to4'])(
+    'accepts %s',
+    (p) => expect(MENU_PATH.test(p)).toBe(true),
+  );
+
+  it.each([
+    '/ip/address/*1',
+    '/ip/address?.proplist=address',
+    '/ip/../user',
+    '',
+    '/IP/Address',
+    '/ip address',
+  ])('rejects %j', (p) => expect(MENU_PATH.test(p)).toBe(false));
+
+  it('normalizes slashes', () => {
+    expect(normalizeMenuPath('ip/hotspot/')).toBe('/ip/hotspot');
   });
 });

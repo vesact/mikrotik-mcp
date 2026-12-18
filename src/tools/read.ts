@@ -203,6 +203,14 @@ export const SECTIONS = {
   },
 } as const satisfies Record<string, Record<string, Section>>;
 
+/** A menu path: lowercase words joined by "/", e.g. /ip/firewall/raw. No record IDs or queries. */
+export const MENU_PATH = /^\/?[a-z0-9][a-z0-9-]*(\/[a-z0-9][a-z0-9.-]*)*\/?$/;
+
+/** `ip/hotspot/` → `/ip/hotspot`. */
+export function normalizeMenuPath(path: string): string {
+  return `/${path.replace(/^\/+|\/+$/g, '')}`;
+}
+
 /** One sentence per tool; the section names are in the schema enum. */
 const DESCRIPTIONS: Record<keyof typeof SECTIONS, string> = {
   get_system:
@@ -272,6 +280,33 @@ export function registerReadTools(
       },
     );
   }
+
+  server.registerTool(
+    'get_menu',
+    {
+      description:
+        'Read any other RouterOS menu by path, e.g. /ip/hotspot/walled-garden or /mpls/ldp. ' +
+        'Use when no get_* section covers it. Only reads; secrets are redacted.',
+      inputSchema: z
+        .object({
+          target: targetArg,
+          path: z.string().regex(MENU_PATH).describe('Menu path, as in the CLI with / separators'),
+          limit: limitArg,
+        })
+        .strict(),
+      annotations: READ,
+    },
+    async ({ target, path, limit }) => {
+      const menu = normalizeMenuPath(path);
+      const deps = { provider, transport, sessionId: randomUUID() };
+      const results = await fanOut(deps, target, async (cred, d) => {
+        // REST GET only ever prints: it cannot run a command such as /system/reboot.
+        const records = await d.transport.query(cred, menu);
+        return page(records, limit ?? DEFAULT_LIMIT, 'start', menu);
+      });
+      return toolResult(results);
+    },
+  );
 
   server.registerTool(
     'get_logs',

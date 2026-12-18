@@ -160,6 +160,7 @@ describe('createServer', () => {
       'get_wireless',
       'get_ipv6',
       'get_queues',
+      'get_menu',
     ];
 
     const EXCLUDED_TOOL_NAMES = [
