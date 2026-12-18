@@ -15,6 +15,7 @@ import { createTracer, intentArg, registerFeedbackTool, traceToolCalls } from '.
 import { registerChangeTools } from './tools/changes.js';
 import { DESTRUCTIVE, READ, targetArg } from './tools/common.js';
 import { registerDiagnosticTools } from './tools/diagnostics.js';
+import { registerExportTool } from './tools/export.js';
 import { capText, toolResult } from './tools/output.js';
 import { registerReadTools } from './tools/read.js';
 import { registerSetupTools, supportsWrite } from './tools/setup.js';
@@ -193,6 +194,7 @@ export async function createServer(options: ServerOptions = {}): Promise<McpServ
 
   registerReadTools(server, provider, transport);
   registerChangeTools(server, provider, transport);
+  registerExportTool(server, provider, sshTransport);
   registerDiagnosticTools(server, provider, transport);
   registerSetupTools(server, provider, transport);
 

@@ -46,6 +46,13 @@ export const changeSchema = z
       .record(z.string().regex(FIELD), z.string())
       .optional()
       .describe('CLI field=value pairs'),
+    rollbackMinutes: z
+      .number()
+      .int()
+      .min(1)
+      .max(60)
+      .optional()
+      .describe('Undo after N minutes unless confirmed (not for remove or secrets)'),
   })
   .strict();
 
@@ -54,6 +61,7 @@ export type Change = {
   action: Action;
   id?: string;
   values?: Record<string, string>;
+  rollbackMinutes?: number;
 };
 
 /** Argument problems the schema cannot express. Returns a message, or undefined when valid. */
@@ -73,7 +81,48 @@ export function validateChange(c: Change, target?: string): string | undefined {
     if (!c.id) return `${c.action} needs the record id (.id from a get_* result).`;
     if (hasValues) return `${c.action} takes no values.`;
   }
+  if (c.rollbackMinutes !== undefined) {
+    if (c.action === 'remove') {
+      return 'rollback cannot recreate a removed record: disable it with rollback instead.';
+    }
+    const menu = normalizeMenuPath(c.path);
+    const secret = Object.keys(c.values ?? {}).find((k) => isSecretField(k, menu));
+    if (secret) {
+      return `rollback is not available when setting ${secret}: the old value is never read back.`;
+    }
+  }
   return undefined;
+}
+
+/** Marker added to a record's comment so a scheduled rollback can find it after add. */
+export function rollbackMarker(name: string): string {
+  return `mcp:${name}`;
+}
+
+/**
+ * The CLI command that undoes a change, from the record as it was before.
+ * add removes records whose comment carries the marker: the id is unknown
+ * until the record exists, and the rollback must be scheduled first.
+ */
+export function revertCli(c: Change, before: RosRecord | undefined, name: string): string {
+  const menu = normalizeMenuPath(c.path);
+  const words = `/${menu.slice(1).split('/').join(' ')}`;
+  const id = c.id ? ` ${c.id}` : '';
+  switch (c.action) {
+    case 'add':
+      return `${words} remove [find where comment~"${rollbackMarker(name)}"]`;
+    case 'set': {
+      const old = Object.keys(c.values ?? {})
+        .map((k) => `${k}=${cliValue(before?.[k] ?? '')}`)
+        .join(' ');
+      return `${words} set${id} ${old}`;
+    }
+    case 'enable':
+    case 'disable':
+      return `${words} set${id} disabled=${before?.disabled === 'true' ? 'yes' : 'no'}`;
+    case 'remove':
+      throw new Error('remove has no rollback');
+  }
 }
 
 /** Quote a CLI value when it needs it. */
@@ -158,10 +207,16 @@ export function registerChangeTools(
       const problem = validateChange(change, target);
       if (problem) return toolError(problem);
       const deps = { provider, transport, sessionId: randomUUID() };
-      const results = await fanOut(deps, target, async (cred, d) => ({
-        cli: toCli(change),
-        current: await currentRecord(d.transport, cred, change),
-      }));
+      const results = await fanOut(deps, target, async (cred, d) => {
+        const current = await currentRecord(d.transport, cred, change);
+        return {
+          cli: toCli(change),
+          current,
+          ...(change.rollbackMinutes !== undefined
+            ? { revert: revertCli(change, current, 'mcp-rollback-<id>') }
+            : {}),
+        };
+      });
       return toolResult(results);
     },
   );
@@ -171,7 +226,8 @@ export function registerChangeTools(
     {
       description:
         'Add, set, remove, enable or disable a record on a RouterOS menu, then read it back. ' +
-        'Same arguments as preview_change; preview first. No rollback.',
+        'Same arguments as preview_change; preview first. With rollbackMinutes the router undoes ' +
+        'it unless you then apply rollback.confirm.',
       inputSchema: changeSchema,
       annotations: DESTRUCTIVE,
     },
@@ -183,9 +239,47 @@ export function registerChangeTools(
       const deps = { provider, transport, sessionId: randomUUID() };
       const results = await fanOut(deps, target, async (cred, d) => {
         const before = await currentRecord(d.transport, cred, change);
-        const response = await d.transport.execute(cred, req.path, req.body, {
-          method: req.method,
-        });
+        let rollback:
+          | { revert: string; inMinutes: number; confirm: Change & { id: string } }
+          | undefined;
+        let body = req.body;
+        if (change.rollbackMinutes !== undefined) {
+          // Scheduled before the change, so it still runs if the change cuts this server off.
+          const name = `mcp-rollback-${randomUUID().slice(0, 8)}`;
+          const revert = revertCli(change, before, name);
+          if (change.action === 'add') {
+            const comment = change.values?.comment;
+            body = { ...body, comment: `${comment ? `${comment} ` : ''}${rollbackMarker(name)}` };
+          }
+          const scheduled = (await d.transport.execute(
+            cred,
+            '/system/scheduler',
+            {
+              name,
+              interval: `${change.rollbackMinutes}m`,
+              comment: 'mikrotik-mcp: undoes a change unless confirmed',
+              'on-event': `${revert}; /system scheduler remove [find name="${name}"]`,
+            },
+            { method: 'PUT' },
+          )) as RosRecord;
+          rollback = {
+            revert,
+            inMinutes: change.rollbackMinutes,
+            confirm: { path: '/system/scheduler', action: 'remove', id: scheduled['.id'] },
+          };
+        }
+        let response: unknown;
+        try {
+          response = await d.transport.execute(cred, req.path, body, { method: req.method });
+        } catch (err) {
+          // The change failed: nothing to undo, so drop the scheduled rollback.
+          if (rollback) {
+            await d.transport.execute(cred, `/system/scheduler/${rollback.confirm.id}`, undefined, {
+              method: 'DELETE',
+            });
+          }
+          throw err;
+        }
         const createdId =
           change.action === 'add' && response && typeof response === 'object'
             ? (response as RosRecord)['.id']
@@ -199,7 +293,13 @@ export function registerChangeTools(
                 (await d.transport.query(cred, id ? `${menu}/${id}` : menu))[0] ?? {},
                 menu,
               );
-        return { cli: toCli(change), before, after, ...(createdId ? { id: createdId } : {}) };
+        return {
+          cli: toCli(change),
+          before,
+          after,
+          ...(createdId ? { id: createdId } : {}),
+          ...(rollback ? { rollback } : {}),
+        };
       });
       return toolResult(results);
     },

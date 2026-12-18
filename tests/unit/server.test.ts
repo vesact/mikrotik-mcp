@@ -162,6 +162,7 @@ describe('createServer', () => {
       'get_queues',
       'get_menu',
       'preview_change',
+      'export_config',
     ];
 
     const EXCLUDED_TOOL_NAMES = [
