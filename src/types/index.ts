@@ -94,6 +94,15 @@ export interface DeviceTransport {
     args?: Record<string, string>,
     options?: { method?: 'PUT' | 'PATCH' | 'DELETE' | 'POST' },
   ): Promise<unknown>;
+  /**
+   * Print records matching every `field=value` condition, filtered on the
+   * device. Optional: transports without it fall back to query.
+   */
+  print?(
+    credential: DeviceCredential,
+    path: string,
+    where: Record<string, string>,
+  ): Promise<RosRecord[]>;
   /** Execute a raw command and return the stringified JSON response. */
   raw(credential: DeviceCredential, path: string, body?: Record<string, string>): Promise<string>;
 }

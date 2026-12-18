@@ -49,7 +49,7 @@ function buildInstructions(readOnly: boolean, canSetup: boolean, tracing: boolea
   const lines = [
     'Manages MikroTik RouterOS devices. Call list_devices first for device IDs.',
     "Device tools take `target`: one ID, comma-separated IDs, or 'all'. Results come back per device; one failing device does not fail the others.",
-    'Read state with get_system, get_interfaces, get_ip, get_firewall, get_ppp (pick a `section`) and get_logs. Lists return {total, truncated, items}: if truncated, raise `limit`. Secrets are redacted.',
+    'Read state with the get_* tools (system, interfaces, ip, firewall, ppp, routing, vpn, wireless, ipv6, queues: pick a `section`) and get_logs; get_menu reads any other menu by path. Lists return {total, truncated, items}: if truncated, raise `limit`. Secrets are redacted.',
   ];
   if (readOnly) {
     lines.push('This server is read-only: no tool here can change a device or send traffic.');
@@ -198,5 +198,28 @@ export async function createServer(options: ServerOptions = {}): Promise<McpServ
     traceToolCalls(server, tracer);
   }
 
+  trimToolList(server);
   return server;
+}
+
+type ListToolsHandler = (
+  request: unknown,
+  extra: unknown,
+) => Promise<{ tools: Array<{ inputSchema: Record<string, unknown> }> }>;
+
+/**
+ * Drop the `$schema` URI the SDK adds to every input schema: clients do not
+ * need it and it costs ~50 bytes per tool in a list read before every session.
+ * Relies on the SDK's handler map; the tool-surface test fails if it moves.
+ */
+function trimToolList(server: McpServer): void {
+  const handlers = (server.server as unknown as { _requestHandlers: Map<string, ListToolsHandler> })
+    ._requestHandlers;
+  const original = handlers.get('tools/list');
+  if (!original) throw new Error('tools/list handler not found');
+  handlers.set('tools/list', async (request, extra) => {
+    const result = await original(request, extra);
+    for (const tool of result.tools) delete tool.inputSchema.$schema;
+    return result;
+  });
 }

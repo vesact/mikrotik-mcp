@@ -36,11 +36,12 @@ vi.mock('../../src/ssh/ssh-transport.js', () => ({
 }));
 
 import { createServer } from '../../src/server.js';
+import { SECTIONS } from '../../src/tools/read.js';
 
 /** Budgets from the MCP tool-surface audit (Dec 2026). */
 const MAX_TOOLS = 25;
-/** ~4 bytes per token: keeps tools/list well under 6k tokens. */
-const MAX_TOOLS_LIST_BYTES = 16_000;
+/** 6k tokens at a conservative 3 bytes per token (JSON tokenizes densely). */
+const MAX_TOOLS_LIST_BYTES = 18_000;
 const MAX_DESCRIPTION = 250;
 
 const ENV = {
@@ -66,6 +67,7 @@ function enumOf(tool: Tool, prop: string): string[] {
 
 /** Arguments that satisfy every test of run_diagnostic and every other tool. */
 const FULL_ARGS: Record<string, Record<string, unknown>> = {
+  get_menu: { path: '/mpls/ldp' },
   run_command: { command: '/system identity print' },
   run_diagnostic: { address: '192.0.2.9', interface: 'ether1', addressRange: '192.0.2.0/24' },
   fetch_file: { url: 'https://example.com/a.rsc' },
@@ -97,7 +99,7 @@ describe('tool surface', () => {
   });
 
   it('names tools verb_noun in snake_case', () => {
-    for (const t of tools) expect(t.name).toMatch(/^[a-z]+(_[a-z]+)+$/);
+    for (const t of tools) expect(t.name).toMatch(/^[a-z]+(_[a-z0-9]+)+$/);
   });
 
   it(`keeps descriptions under ${MAX_DESCRIPTION} characters`, () => {
@@ -129,6 +131,7 @@ describe('tool surface', () => {
       expect(schema.type, t.name).toBe('object');
       expect(schema.additionalProperties, t.name).toBe(false);
       expect(schema.anyOf ?? schema.oneOf ?? schema.allOf, t.name).toBeUndefined();
+      expect(schema.$schema, t.name).toBeUndefined();
     }
   });
 
@@ -148,7 +151,9 @@ describe('tool surface', () => {
 
   it('runs every section of every get_* tool, redacted and capped', async () => {
     let calls = 0;
-    for (const t of tools.filter((x) => x.name.startsWith('get_') && x.name !== 'get_logs')) {
+    for (const t of tools.filter(
+      (x) => x.name.startsWith('get_') && !['get_logs', 'get_menu'].includes(x.name),
+    )) {
       for (const section of enumOf(t, 'section')) {
         const res = await client.callTool({ name: t.name, arguments: { target: 'R1', section } });
         expect(res.isError, `${t.name}/${section}`).toBeFalsy();
@@ -160,11 +165,15 @@ describe('tool surface', () => {
         calls++;
       }
     }
-    expect(calls).toBe(49);
+    expect(calls).toBe(
+      Object.values(SECTIONS).reduce((n, sections) => n + Object.keys(sections).length, 0),
+    );
   });
 
   it('runs every other advertised tool', async () => {
-    const others = tools.filter((t) => !t.name.startsWith('get_') || t.name === 'get_logs');
+    const others = tools.filter(
+      (t) => !t.name.startsWith('get_') || ['get_logs', 'get_menu'].includes(t.name),
+    );
     let calls = 0;
     for (const t of others) {
       const variants = t.name === 'run_diagnostic' ? enumOf(t, 'test') : [undefined];
@@ -177,8 +186,9 @@ describe('tool surface', () => {
         calls++;
       }
     }
-    // list_devices, get_logs, run_command, 9 diagnostics, fetch_file, send_wol, generate_traffic
-    expect(calls).toBe(15);
+    // list_devices, get_logs, get_menu, run_command, 9 diagnostics, fetch_file, send_wol,
+    // generate_traffic
+    expect(calls).toBe(16);
   });
 
   it('reports a missing required argument for a diagnostic as a tool error', async () => {

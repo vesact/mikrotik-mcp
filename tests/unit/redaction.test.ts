@@ -67,3 +67,43 @@ describe('menuOf', () => {
     expect(menuOf(path)).toBe(menu);
   });
 });
+
+describe('review fixes', () => {
+  it('applies a menu rule to a record addressed by name below it', () => {
+    expect(redactSecrets({ 'private-key': 'aGVsbG8=' }, '/interface/wireguard/wg0')).toEqual({
+      'private-key': REDACTED,
+    });
+    expect(redactSecrets({ name: 'public' }, '/snmp/community/public')).toEqual({ name: REDACTED });
+    // ...but not to a sibling menu whose name only shares a prefix.
+    expect(redactSecrets({ 'private-key': 'true' }, '/certificate/ca')).toEqual({
+      'private-key': 'true',
+    });
+  });
+
+  it('redacts IPsec SA encryption keys', () => {
+    expect(isSecretField('enc-key', '/ip/ipsec/installed-sa')).toBe(true);
+    expect(isSecretField('auth-key', '/ip/ipsec/installed-sa')).toBe(true);
+  });
+
+  it('redacts legacy wireless keys', () => {
+    for (const f of [
+      'static-key-0',
+      'static-key-3',
+      'static-sta-private-key',
+      'management-protection-key',
+    ]) {
+      expect(isSecretField(f, '/interface/wireless/security-profiles'), f).toBe(true);
+    }
+    expect(isSecretField('wpa2-pre-shared-key', '/interface/wireless/security-profiles')).toBe(
+      true,
+    );
+    expect(isSecretField('private-pre-shared-key', '/interface/wireless/access-list')).toBe(true);
+  });
+
+  it('redacts container environment values', () => {
+    expect(redactSecrets({ name: 'DB_PASSWORD', value: 's3cret' }, '/container/envs')).toEqual({
+      name: 'DB_PASSWORD',
+      value: REDACTED,
+    });
+  });
+});

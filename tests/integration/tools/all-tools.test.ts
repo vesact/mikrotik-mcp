@@ -81,8 +81,16 @@ describe.skipIf(!shouldRun)('Integration: MCP tools against real device', () => 
         if (!result?.success) failures.push(`${tool.name}/${section}: ${result?.error}`);
       }
     }
-    // lcd and some hardware menus are absent on CHR; report them all at once.
-    expect(failures.filter((f) => !f.startsWith('get_system/lcd'))).toEqual([]);
+    // Sections that need hardware or a package the device may lack. Listed by
+    // name: filtering on the error text would also hide a misspelled path.
+    const optional = [
+      'get_system/lcd',
+      'get_system/containers',
+      'get_wireless/wireless',
+      'get_wireless/wireless-registrations',
+      'get_wireless/wireless-security-profiles',
+    ];
+    expect(failures.filter((f) => !optional.some((o) => f.startsWith(`${o}:`)))).toEqual([]);
   });
 
   it('reads the newest log entries', async () => {

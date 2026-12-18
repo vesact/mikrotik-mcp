@@ -155,6 +155,12 @@ describe('createServer', () => {
       'get_firewall',
       'get_ppp',
       'get_logs',
+      'get_routing',
+      'get_vpn',
+      'get_wireless',
+      'get_ipv6',
+      'get_queues',
+      'get_menu',
     ];
 
     const EXCLUDED_TOOL_NAMES = [
