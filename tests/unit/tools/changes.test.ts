@@ -101,3 +101,22 @@ describe('toRequest', () => {
     });
   });
 });
+
+describe('review fixes', () => {
+  it('refuses a record id with several target devices', () => {
+    const c = { path: '/ip/firewall/filter', action: 'remove', id: '*3' } as const;
+    expect(validateChange(c, 'all')).toContain('local to one device');
+    expect(validateChange(c, 'R1,R2')).toContain('local to one device');
+    expect(validateChange(c, 'R1')).toBeUndefined();
+    // add and one-record sets carry no id, so a fleet target is fine.
+    expect(
+      validateChange({ path: '/system/note', action: 'set', values: { note: 'x' } }, 'all'),
+    ).toBeUndefined();
+  });
+
+  it('escapes newlines and tabs in the CLI preview', () => {
+    expect(
+      toCli({ path: '/system/script', action: 'set', id: '*1', values: { source: 'a\nb\tc' } }),
+    ).toBe('/system script set *1 source="a\\nb\\tc"');
+  });
+});

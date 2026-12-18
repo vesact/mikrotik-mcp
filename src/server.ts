@@ -56,8 +56,9 @@ function buildInstructions(readOnly: boolean, canSetup: boolean, tracing: boolea
     lines.push('This server is read-only: no tool here can change a device or send traffic.');
   } else {
     lines.push(
+      'Change config with preview_change, then apply_change (a record .id is local to one device). run_diagnostic durations are in seconds (default 5, max 50); ping count defaults to 4.',
       'run_diagnostic, send_wol and generate_traffic make the device send traffic. fetch_file writes a file on the device.',
-      'run_command runs a RouterOS CLI command verbatim over SSH on every targeted device: it can change config, cut connectivity or reboot. Prefer the get_* tools to read.',
+      'run_command runs a RouterOS CLI command verbatim over SSH on every targeted device: it can change config, cut connectivity or reboot. Use it only for what the other tools cannot do.',
     );
     if (canSetup)
       lines.push('setup_device bootstraps a fresh CHR VM and stores its password in the vault.');

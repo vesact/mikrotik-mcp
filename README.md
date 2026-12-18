@@ -169,7 +169,7 @@ When either `MCP_ALLOWED_HOSTS` or `MCP_ALLOWED_ORIGINS` is set, the HTTP transp
 
 ### Read-only mode
 
-With `READ_ONLY=true` (also accepts `1`/`yes`/`on`), the server registers only the 14 tools annotated `readOnlyHint: true`: `list_devices` and the six `get_*` tools. `run_command`, `setup_device`, `fetch_file` and the network-action tools are never registered: they change state or make the device send traffic. The rule follows the annotations, and a tool without them is withheld, so a tool added later stays out until it is classified.
+With `READ_ONLY=true` (also accepts `1`/`yes`/`on`), the server registers only the 14 tools annotated `readOnlyHint: true`: `list_devices`, the ten `get_*` tools, `get_logs`, `get_menu` and `preview_change`. `run_command`, `setup_device`, `fetch_file` and the network-action tools are never registered: they change state or make the device send traffic. The rule follows the annotations, and a tool without them is withheld, so a tool added later stays out until it is classified.
 
 Over HTTP, a client can also narrow its own session by connecting to `/mcp?read_only=true` (or `/sse?read_only=true`). This only narrows: it cannot lift `READ_ONLY=true`. It is a scope, not access control: the HTTP endpoint has no authentication, so anyone who can reach it can connect without the parameter.
 

@@ -300,6 +300,24 @@ describe('tool surface with TRACE_FILE (intent + send_feedback + tracing)', () =
     expect(String(lines().at(-1)?.error)).toContain('not found');
   });
 
+  it('redacts secrets nested in values before writing the trace', async () => {
+    await client.callTool({
+      name: 'preview_change',
+      arguments: {
+        target: 'R1',
+        path: '/ppp/secret',
+        action: 'add',
+        values: { name: 'u', password: 'hunter2' },
+      },
+    });
+    const line = lines().at(-1);
+    expect(line).toMatchObject({
+      tool: 'preview_change',
+      args: { values: { name: 'u', password: '[REDACTED]' } },
+    });
+    expect(JSON.stringify(line)).not.toContain('hunter2');
+  });
+
   it('records feedback as its own line', async () => {
     const res = await client.callTool({
       name: 'send_feedback',

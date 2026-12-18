@@ -57,7 +57,15 @@ export type Change = {
 };
 
 /** Argument problems the schema cannot express. Returns a message, or undefined when valid. */
-export function validateChange(c: Change): string | undefined {
+/** Whether a target names more than one device ('all' or a comma list). */
+export function isMultiTarget(target: string): boolean {
+  return target.trim() === 'all' || target.includes(',');
+}
+
+export function validateChange(c: Change, target?: string): string | undefined {
+  if (c.id && target !== undefined && isMultiTarget(target)) {
+    return 'A record .id is local to one device: target a single device when passing id.';
+  }
   const hasValues = c.values !== undefined && Object.keys(c.values).length > 0;
   if (c.action === 'add' && c.id) return 'add creates a record: do not pass id.';
   if ((c.action === 'add' || c.action === 'set') && !hasValues) return `${c.action} needs values.`;
@@ -70,7 +78,13 @@ export function validateChange(c: Change): string | undefined {
 
 /** Quote a CLI value when it needs it. */
 function cliValue(v: string): string {
-  return /^[A-Za-z0-9._:/*@+,-]+$/.test(v) ? v : `"${v.replace(/(["\\$])/g, '\\$1')}"`;
+  if (/^[A-Za-z0-9._:/*@+,-]+$/.test(v)) return v;
+  const escaped = v
+    .replace(/(["\\$])/g, '\\$1')
+    .replace(/\n/g, '\\n')
+    .replace(/\r/g, '\\r')
+    .replace(/\t/g, '\\t');
+  return `"${escaped}"`;
 }
 
 /** The equivalent RouterOS CLI command, with secret values redacted. */
@@ -119,6 +133,10 @@ async function currentRecord(
   if (c.action === 'add') return undefined;
   const menu = normalizeMenuPath(c.path);
   const records = await transport.query(cred, c.id ? `${menu}/${c.id}` : menu);
+  if (!c.id && records.length !== 1) {
+    // Only a one-record menu (/system/identity) can be set without an id.
+    throw new Error(`${menu} holds ${records.length} records: pass the id of the one to set.`);
+  }
   return cleanRecord(records[0] ?? {}, menu);
 }
 
@@ -131,13 +149,13 @@ export function registerChangeTools(
     'preview_change',
     {
       description:
-        'Show what apply_change would do: the current record and the equivalent CLI command. ' +
-        'Changes nothing. Call it before apply_change.',
+        'Preview a config change (add, set, remove, enable, disable): the current record and ' +
+        'the equivalent CLI command. Changes nothing.',
       inputSchema: changeSchema,
       annotations: READ,
     },
     async ({ target, ...change }) => {
-      const problem = validateChange(change);
+      const problem = validateChange(change, target);
       if (problem) return toolError(problem);
       const deps = { provider, transport, sessionId: randomUUID() };
       const results = await fanOut(deps, target, async (cred, d) => ({
@@ -158,7 +176,7 @@ export function registerChangeTools(
       annotations: DESTRUCTIVE,
     },
     async ({ target, ...change }) => {
-      const problem = validateChange(change);
+      const problem = validateChange(change, target);
       if (problem) return toolError(problem);
       const menu = normalizeMenuPath(change.path);
       const req = toRequest(change);
@@ -173,8 +191,9 @@ export function registerChangeTools(
             ? (response as RosRecord)['.id']
             : undefined;
         const id = change.id ?? createdId;
+        // After an add without an id in the response, there is no record to read back.
         const after =
-          change.action === 'remove'
+          change.action === 'remove' || (change.action === 'add' && !createdId)
             ? undefined
             : cleanRecord(
                 (await d.transport.query(cred, id ? `${menu}/${id}` : menu))[0] ?? {},
