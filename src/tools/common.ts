@@ -7,17 +7,13 @@
 
 import type { ToolAnnotations } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
-import { DEFAULT_LIMIT, MAX_LIMIT } from './output.js';
+import { MAX_LIMIT } from './output.js';
 
-export const targetArg = z.string().min(1).describe("Device ID, comma-separated IDs, or 'all'");
+/** Device ID, comma-separated IDs, or 'all': explained once in the server instructions. */
+export const targetArg = z.string().min(1);
 
-export const limitArg = z
-  .number()
-  .int()
-  .min(1)
-  .max(MAX_LIMIT)
-  .optional()
-  .describe(`Rows per device (default ${DEFAULT_LIMIT})`);
+/** Rows per device, default DEFAULT_LIMIT: explained once in the server instructions. */
+export const limitArg = z.number().int().min(1).max(MAX_LIMIT).optional();
 
 /** Reads device state; changes nothing, sends nothing beyond the managed device. */
 export const READ: ToolAnnotations = {

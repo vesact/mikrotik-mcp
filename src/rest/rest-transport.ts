@@ -106,11 +106,18 @@ export class RestTransportImpl implements DeviceTransport {
     const response = await this.request(credential, url, method, args);
     const text = await response.text();
     if (!text) return undefined;
+    let parsed: unknown;
     try {
-      return JSON.parse(text);
+      parsed = JSON.parse(text);
     } catch {
       return text;
     }
+    // Writes echo the record they created or changed: redact it like a read.
+    const redact = (v: unknown): unknown =>
+      v && typeof v === 'object' && !Array.isArray(v)
+        ? redactSecrets(v as Record<string, string>, path)
+        : v;
+    return Array.isArray(parsed) ? parsed.map(redact) : redact(parsed);
   }
 
   async raw(

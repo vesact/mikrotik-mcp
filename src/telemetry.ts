@@ -18,13 +18,11 @@ import { appendFileSync } from 'node:fs';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
+import { isSecretField, menuOf } from './redaction.js';
 import { REDACTED } from './tools/output.js';
 
-export const intentArg = z
-  .string()
-  .max(300)
-  .optional()
-  .describe('Why you call this, in one sentence (logged)');
+/** Why the agent makes the call: explained in the server instructions; the schema says it is logged. */
+export const intentArg = z.string().max(300).optional().describe('(logged)');
 
 /** Argument names whose values never reach the trace file. */
 const SECRET_ARG = /password|secret|passphrase|key|token/i;
@@ -75,13 +73,25 @@ export function createTracer(file: string | undefined): Tracer | undefined {
   };
 }
 
-function redactArgs(args: Record<string, unknown>): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(args)) {
-    if (k === 'intent') continue;
-    out[k] = SECRET_ARG.test(k) ? REDACTED : v;
-  }
-  return out;
+/**
+ * Arguments as written to the trace: secret-looking names redacted at every
+ * level, and nested field maps (apply_change `values`, get_menu `where`)
+ * checked with the same menu-aware rules as device output.
+ */
+export function redactArgs(args: Record<string, unknown>): Record<string, unknown> {
+  const menu = typeof args.path === 'string' ? menuOf(args.path) : undefined;
+  const walk = (obj: Record<string, unknown>): Record<string, unknown> => {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(obj)) {
+      if (k === 'intent') continue;
+      if (SECRET_ARG.test(k) || isSecretField(k, menu)) out[k] = REDACTED;
+      else if (v && typeof v === 'object' && !Array.isArray(v)) {
+        out[k] = walk(v as Record<string, unknown>);
+      } else out[k] = v;
+    }
+    return out;
+  };
+  return walk(args);
 }
 
 /** Summarise a tool result without storing device data. */

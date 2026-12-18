@@ -6,7 +6,7 @@
 
 An [MCP](https://modelcontextprotocol.io) (Model Context Protocol) server for managing fleets of [MikroTik RouterOS](https://mikrotik.com/software) devices from AI assistants such as Claude.
 
-It exposes **18 tools** (19 with a KeePass vault) covering system administration, interfaces, bridging, IP, firewall, DHCP/DNS, PPP, routing, VPN, wireless, IPv6, queues, logs and diagnostics, plus a generic reader for any other RouterOS menu — all executed over the RouterOS **REST API**, with SSH reserved for free-form `run_command` execution. Device credentials are never passed through the model: they are resolved at runtime from a **KeePass vault**, environment variables, or a JSON inventory file.
+It exposes **20 tools** (21 with a KeePass vault) covering system administration, interfaces, bridging, IP, firewall, DHCP/DNS, PPP, routing, VPN, wireless, IPv6, queues, logs and diagnostics, plus a generic reader for any other RouterOS menu — all executed over the RouterOS **REST API**, with SSH reserved for free-form `run_command` execution. Device credentials are never passed through the model: they are resolved at runtime from a **KeePass vault**, environment variables, or a JSON inventory file.
 
 ## Highlights
 
@@ -14,7 +14,7 @@ It exposes **18 tools** (19 with a KeePass vault) covering system administration
 - **REST-first transport** — structured JSON from the RouterOS REST API (RouterOS v7.1+), no brittle terminal scraping. SSH is used only for the `run_command` escape hatch.
 - **Pluggable credential sources** — devices come from a KeePass `.kdbx` vault group, from environment variables, or from a JSON file. The LLM only ever sees device IDs, never passwords.
 - **Small, typed tool surface** — one read tool per area with a `section` argument, strict input schemas that reject unknown arguments, MCP annotations on every tool, server instructions, and capped, compact output. The whole tool list costs about 4k tokens.
-- **Enforced read-only mode** — `READ_ONLY=true` (or `?read_only=true` on an HTTP session) registers only the 13 tools annotated read-only, at the protocol level. Ideal for monitoring-only agent access. Approval of individual write calls is left to the MCP client, which is where it can actually be enforced (see [Write operations and approval](#write-operations-and-approval)).
+- **Enforced read-only mode** — `READ_ONLY=true` (or `?read_only=true` on an HTTP session) registers only the 14 tools annotated read-only, at the protocol level. Ideal for monitoring-only agent access. Approval of individual write calls is left to the MCP client, which is where it can actually be enforced (see [Write operations and approval](#write-operations-and-approval)).
 - **Two MCP transports** — `stdio` for local clients (Claude Desktop, Claude Code) and Streamable HTTP (with legacy SSE fallback) for a shared team server.
 
 ## Tool overview
@@ -37,6 +37,8 @@ It exposes **18 tools** (19 with a KeePass vault) covering system administration
 | `run_diagnostic` | `test`: ping, traceroute, bandwidth-test, torch, sniffer, profile, speed-test, mac-scan, ip-scan (50 s cap) | network action |
 | `send_wol` | Wake-on-LAN packet | network action |
 | `generate_traffic` | Traffic generator on an interface | network action |
+| `preview_change` | What `apply_change` would do: the current record and the equivalent CLI command. Changes nothing | read-only |
+| `apply_change` | Add, set, remove, enable or disable a record on any menu, then read it back | destructive |
 | `fetch_file` | Download a URL onto the device | destructive |
 | `run_command` | Any RouterOS CLI command, verbatim, over SSH | destructive |
 | `setup_device` | Bootstrap a fresh CHR VM and store its password (KeePass only) | destructive |
@@ -167,7 +169,7 @@ When either `MCP_ALLOWED_HOSTS` or `MCP_ALLOWED_ORIGINS` is set, the HTTP transp
 
 ### Read-only mode
 
-With `READ_ONLY=true` (also accepts `1`/`yes`/`on`), the server registers only the 13 tools annotated `readOnlyHint: true`: `list_devices` and the six `get_*` tools. `run_command`, `setup_device`, `fetch_file` and the network-action tools are never registered: they change state or make the device send traffic. The rule follows the annotations, and a tool without them is withheld, so a tool added later stays out until it is classified.
+With `READ_ONLY=true` (also accepts `1`/`yes`/`on`), the server registers only the 14 tools annotated `readOnlyHint: true`: `list_devices`, the ten `get_*` tools, `get_logs`, `get_menu` and `preview_change`. `run_command`, `setup_device`, `fetch_file` and the network-action tools are never registered: they change state or make the device send traffic. The rule follows the annotations, and a tool without them is withheld, so a tool added later stays out until it is classified.
 
 Over HTTP, a client can also narrow its own session by connecting to `/mcp?read_only=true` (or `/sse?read_only=true`). This only narrows: it cannot lift `READ_ONLY=true`. It is a scope, not access control: the HTTP endpoint has no authentication, so anyone who can reach it can connect without the parameter.
 
@@ -180,7 +182,7 @@ Approving individual calls is the MCP client's job — it is the layer that can 
 - **Claude Code** — permission modes plus `allow`/`ask`/`deny` rules, e.g. `"deny": ["mcp__mikrotik__run_command"]` (or `"allow"` the `get_*` tools and `"ask"` for the rest) or an `ask` rule for the whole server, in `.claude/settings.json`.
 - **Claude Desktop** and other hosts — per-tool approval prompts, kept enabled for this server.
 
-Every tool carries MCP `annotations` (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`), so clients can classify tools without parsing descriptions. `run_command`, `fetch_file` and `setup_device` are marked destructive.
+Every tool carries MCP `annotations` (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`), so clients can classify tools without parsing descriptions. `apply_change`, `run_command`, `fetch_file` and `setup_device` are marked destructive. Because `preview_change` is read-only and `apply_change` is not, a client can allow previews without asking and ask before every apply.
 
 Two server-side controls remain, because they are enforcement rather than instruction:
 

@@ -12,6 +12,7 @@ import { fanOut } from './fan-out.js';
 import { RestTransportImpl } from './rest/rest-transport.js';
 import { SshTransportImpl } from './ssh/ssh-transport.js';
 import { createTracer, intentArg, registerFeedbackTool, traceToolCalls } from './telemetry.js';
+import { registerChangeTools } from './tools/changes.js';
 import { DESTRUCTIVE, READ, targetArg } from './tools/common.js';
 import { registerDiagnosticTools } from './tools/diagnostics.js';
 import { capText, toolResult } from './tools/output.js';
@@ -48,22 +49,23 @@ export type ServerOptions = {
 function buildInstructions(readOnly: boolean, canSetup: boolean, tracing: boolean): string {
   const lines = [
     'Manages MikroTik RouterOS devices. Call list_devices first for device IDs.',
-    "Device tools take `target`: one ID, comma-separated IDs, or 'all'. Results come back per device; one failing device does not fail the others.",
+    "Device tools take `target`: one ID, comma-separated IDs, or 'all'. Results come back per device; one failing device does not fail the others. `limit` caps rows per device (default 100).",
     'Read state with the get_* tools (system, interfaces, ip, firewall, ppp, routing, vpn, wireless, ipv6, queues: pick a `section`) and get_logs; get_menu reads any other menu by path. Lists return {total, truncated, items}: if truncated, raise `limit`. Secrets are redacted.',
   ];
   if (readOnly) {
     lines.push('This server is read-only: no tool here can change a device or send traffic.');
   } else {
     lines.push(
+      'Change config with preview_change, then apply_change (a record .id is local to one device). run_diagnostic durations are in seconds (default 5, max 50); ping count defaults to 4.',
       'run_diagnostic, send_wol and generate_traffic make the device send traffic. fetch_file writes a file on the device.',
-      'run_command runs a RouterOS CLI command verbatim over SSH on every targeted device: it can change config, cut connectivity or reboot. Prefer the get_* tools to read.',
+      'run_command runs a RouterOS CLI command verbatim over SSH on every targeted device: it can change config, cut connectivity or reboot. Use it only for what the other tools cannot do.',
     );
     if (canSetup)
       lines.push('setup_device bootstraps a fresh CHR VM and stores its password in the vault.');
   }
   if (tracing) {
     lines.push(
-      'Fill `intent` on each call with why you make it. If a tool fails, returns something wrong or confusing, or you miss one, call send_feedback.',
+      'Fill `intent` on each call with why you make it (it is logged to the trace file). If a tool fails, returns something wrong or confusing, or you miss one, call send_feedback.',
     );
   }
   return lines.join('\n');
@@ -190,6 +192,7 @@ export async function createServer(options: ServerOptions = {}): Promise<McpServ
   );
 
   registerReadTools(server, provider, transport);
+  registerChangeTools(server, provider, transport);
   registerDiagnosticTools(server, provider, transport);
   registerSetupTools(server, provider, transport);
 
