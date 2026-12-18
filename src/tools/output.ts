@@ -11,7 +11,7 @@
  */
 
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
-import { redactSecrets } from '../parsers.js';
+import { REDACTED, redactSecrets } from '../redaction.js';
 import type { DeviceResult, RosRecord } from '../types/index.js';
 
 /** Rows returned per device when the caller gives no `limit`. */
@@ -20,16 +20,16 @@ export const DEFAULT_LIMIT = 100;
 /** Highest `limit` a caller may ask for. */
 export const MAX_LIMIT = 1000;
 
-export const REDACTED = '[REDACTED]';
+export { REDACTED };
 
 /**
  * Redact credentials and drop internal REST metadata from one record.
  * The REST transport already redacts (since 3.0.2); this keeps the guarantee
  * for any other DeviceTransport that feeds a read tool.
  */
-export function cleanRecord(record: RosRecord): RosRecord {
+export function cleanRecord(record: RosRecord, path?: string): RosRecord {
   const out: RosRecord = {};
-  for (const [key, value] of Object.entries(redactSecrets(record))) {
+  for (const [key, value] of Object.entries(redactSecrets(record, path))) {
     if (key.startsWith('.') && key !== '.id') continue;
     out[key] = value;
   }
@@ -47,12 +47,13 @@ export function page(
   records: RosRecord[],
   limit: number,
   from: 'start' | 'end' = 'start',
+  path?: string,
 ): ListPage {
   const kept = from === 'end' ? records.slice(-limit) : records.slice(0, limit);
   return {
     total: records.length,
     truncated: records.length > kept.length,
-    items: kept.map(cleanRecord),
+    items: kept.map((r) => cleanRecord(r, path)),
   };
 }
 
