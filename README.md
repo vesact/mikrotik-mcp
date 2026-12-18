@@ -6,7 +6,7 @@
 
 An [MCP](https://modelcontextprotocol.io) (Model Context Protocol) server for managing fleets of [MikroTik RouterOS](https://mikrotik.com/software) devices from AI assistants such as Claude.
 
-It exposes **20 tools** (21 with a KeePass vault) covering system administration, interfaces, bridging, IP, firewall, DHCP/DNS, PPP, routing, VPN, wireless, IPv6, queues, logs and diagnostics, plus a generic reader for any other RouterOS menu — all executed over the RouterOS **REST API**, with SSH reserved for free-form `run_command` execution. Device credentials are never passed through the model: they are resolved at runtime from a **KeePass vault**, environment variables, or a JSON inventory file.
+It exposes **21 tools** (22 with a KeePass vault) covering system administration, interfaces, bridging, IP, firewall, DHCP/DNS, PPP, routing, VPN, wireless, IPv6, queues, logs and diagnostics, plus a generic reader for any other RouterOS menu — all executed over the RouterOS **REST API**, with SSH reserved for free-form `run_command` execution. Device credentials are never passed through the model: they are resolved at runtime from a **KeePass vault**, environment variables, or a JSON inventory file.
 
 ## Highlights
 
@@ -38,7 +38,8 @@ It exposes **20 tools** (21 with a KeePass vault) covering system administration
 | `send_wol` | Wake-on-LAN packet | network action |
 | `generate_traffic` | Traffic generator on an interface | network action |
 | `preview_change` | What `apply_change` would do: the current record and the equivalent CLI command. Changes nothing | read-only |
-| `apply_change` | Add, set, remove, enable or disable a record on any menu, then read it back | destructive |
+| `apply_change` | Add, set, remove, enable or disable a record on any menu, then read it back. `rollbackMinutes` schedules an undo on the router first; confirm by removing the returned scheduler | destructive |
+| `export_config` | The configuration, or one menu, as RouterOS script, secrets hidden (over SSH) | read-only |
 | `fetch_file` | Download a URL onto the device | destructive |
 | `run_command` | Any RouterOS CLI command, verbatim, over SSH | destructive |
 | `setup_device` | Bootstrap a fresh CHR VM and store its password (KeePass only) | destructive |
@@ -189,6 +190,15 @@ Two server-side controls remain, because they are enforcement rather than instru
 - `READ_ONLY=true` — the tools are never registered, so no client configuration can invoke them.
 - The RouterOS credentials in the vault — a device account with restricted permissions bounds what any approved command can do.
 
+
+### Changes that undo themselves
+
+`apply_change` with `rollbackMinutes: N` first creates a RouterOS scheduler that undoes the change after N minutes, then makes the change. If the change cuts the server off from the router, for example with a firewall rule, the router still undoes it on its own. To keep the change, remove the scheduler the result names (`rollback.confirm` holds the exact `apply_change` arguments). If the change itself fails, the scheduler is removed at once.
+
+- `set`, `enable`, `disable`: the scheduler restores the previous values.
+- `add`: the new record's comment gets a marker (`mcp:mcp-rollback-…`), and the scheduler removes the records that carry it. The marker stays after you confirm.
+- `remove` and changes to secret fields can't be rolled back: a removed record can't be recreated faithfully, and the old secret is never read. RouterOS also writes scheduler scripts to its log.
+
 ## Learning from usage
 
 Set `TRACE_FILE=/path/traces.jsonl` to see how agents actually use the server and where it lets them down. With it set:
@@ -211,7 +221,7 @@ The report groups failures by tool and error shape with the intents behind them,
 
 - Node.js ≥ 26.15.1 (or Docker)
 - RouterOS v7.1+ with the REST API enabled (`www-ssl` or `www` service) on managed devices
-- SSH enabled on devices only if you use `run_command` or `setup_device`
+- SSH enabled on devices only if you use `run_command`, `export_config` or `setup_device`
 
 ## Development
 

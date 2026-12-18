@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { changeSchema, toCli, toRequest, validateChange } from '../../../src/tools/changes.js';
+import {
+  changeSchema,
+  revertCli,
+  rollbackMarker,
+  toCli,
+  toRequest,
+  validateChange,
+} from '../../../src/tools/changes.js';
 
 describe('validateChange', () => {
   it.each([
@@ -118,5 +125,69 @@ describe('review fixes', () => {
     expect(
       toCli({ path: '/system/script', action: 'set', id: '*1', values: { source: 'a\nb\tc' } }),
     ).toBe('/system script set *1 source="a\\nb\\tc"');
+  });
+});
+
+describe('rollback', () => {
+  it('refuses rollback for remove and for secret fields', () => {
+    expect(
+      validateChange({ path: '/ip/address', action: 'remove', id: '*1', rollbackMinutes: 2 }),
+    ).toContain('disable it with rollback');
+    expect(
+      validateChange({
+        path: '/ppp/secret',
+        action: 'set',
+        id: '*1',
+        values: { password: 'x' },
+        rollbackMinutes: 2,
+      }),
+    ).toContain('password');
+  });
+
+  it('reverts a set to the previous values', () => {
+    expect(
+      revertCli(
+        {
+          path: '/ip/address',
+          action: 'set',
+          id: '*3',
+          values: { comment: 'new', disabled: 'yes' },
+        },
+        { comment: 'old note', disabled: 'false' },
+        'n',
+      ),
+    ).toBe('/ip address set *3 comment="old note" disabled=false');
+  });
+
+  it('reverts a one-record menu without an id', () => {
+    expect(
+      revertCli(
+        { path: '/system/identity', action: 'set', values: { name: 'b' } },
+        { name: 'a' },
+        'n',
+      ),
+    ).toBe('/system identity set name=a');
+  });
+
+  it('reverts enable/disable to the previous state', () => {
+    expect(
+      revertCli(
+        { path: '/ip/firewall/filter', action: 'disable', id: '*7' },
+        { disabled: 'false' },
+        'n',
+      ),
+    ).toBe('/ip firewall filter set *7 disabled=no');
+  });
+
+  it('reverts an add by the comment marker', () => {
+    expect(
+      revertCli(
+        { path: '/ip/firewall/filter', action: 'add', values: { chain: 'input', action: 'drop' } },
+        undefined,
+        'mcp-rollback-1a2b3c4d',
+      ),
+    ).toBe(
+      `/ip firewall filter remove [find where comment~"${rollbackMarker('mcp-rollback-1a2b3c4d')}"]`,
+    );
   });
 });
