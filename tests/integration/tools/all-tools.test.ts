@@ -1,12 +1,11 @@
 /**
- * Integration tests against a real RouterOS 7 device via MCP pipeline.
+ * Integration tests against a real RouterOS 7 device through the full MCP pipeline.
  *
- * Skip automatically if INTEGRATION_TEST_DEVICE env var is not set.
- * Usage: INTEGRATION_TEST_DEVICE=Router-01 npm run test:integration
- *
- * Requires:
- * - KEEPASS_PATH, KEEPASS_PASSWORD, KEEPASS_GROUP env vars set
- * - Real device reachable via SSH
+ * Two ways to point it at a device; it skips when neither is set:
+ * - TEST_DEVICE_1_HOST/_USER/_PASS/_PORT/_SCHEME (same as the endpoint tests,
+ *   see .env.test.example): uses the env credential provider.
+ * - INTEGRATION_TEST_DEVICE plus KEEPASS_PATH/KEEPASS_PASSWORD/KEEPASS_GROUP:
+ *   uses a KeePass vault entry.
  */
 
 import { Client as McpClient } from '@modelcontextprotocol/sdk/client/index.js';
@@ -14,17 +13,25 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-const device = process.env.INTEGRATION_TEST_DEVICE;
-const keepassPath = process.env.KEEPASS_PATH;
-const keepassPassword = process.env.KEEPASS_PASSWORD;
+const envHost = process.env.TEST_DEVICE_1_HOST;
+if (envHost && !process.env.INTEGRATION_TEST_DEVICE) {
+  Object.assign(process.env, {
+    CREDENTIAL_PROVIDER: 'env',
+    DEVICE_ID: 'test-device-1',
+    DEVICE_HOST: envHost,
+    DEVICE_USER: process.env.TEST_DEVICE_1_USER ?? 'admin',
+    DEVICE_PASSWORD: process.env.TEST_DEVICE_1_PASS ?? '',
+    ROUTEROS_REST_PORT: process.env.TEST_DEVICE_1_PORT ?? '80',
+    ROUTEROS_REST_SCHEME: process.env.TEST_DEVICE_1_SCHEME ?? 'http',
+  });
+}
 
+const device =
+  envHost && !process.env.INTEGRATION_TEST_DEVICE
+    ? 'test-device-1'
+    : process.env.INTEGRATION_TEST_DEVICE;
 const shouldRun =
-  device != null &&
-  device.length > 0 &&
-  keepassPath != null &&
-  keepassPath.length > 0 &&
-  keepassPassword != null &&
-  keepassPassword.length > 0;
+  !!device && (!!envHost || (!!process.env.KEEPASS_PATH && !!process.env.KEEPASS_PASSWORD));
 
 describe.skipIf(!shouldRun)('Integration: MCP tools against real device', () => {
   let server: McpServer;
