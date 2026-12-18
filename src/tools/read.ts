@@ -124,7 +124,7 @@ export const SECTIONS = {
     radius: { path: '/radius' },
   },
   get_routing: {
-    routes: { path: '/routing/route' },
+    'all-routes': { path: '/routing/route' },
     tables: { path: '/routing/table' },
     rules: { path: '/routing/rule' },
     'filter-rules': { path: '/routing/filter/rule' },
@@ -173,9 +173,9 @@ export const SECTIONS = {
     capsman: { path: '/interface/wifi/capsman', single: true },
     'capsman-remote-caps': { path: '/interface/wifi/capsman/remote-cap' },
     'capsman-provisioning': { path: '/interface/wifi/provisioning' },
-    wireless: { path: '/interface/wireless' },
-    'wireless-registrations': { path: '/interface/wireless/registration-table' },
-    'wireless-security-profiles': { path: '/interface/wireless/security-profiles' },
+    'legacy-wireless': { path: '/interface/wireless' },
+    'legacy-wireless-registrations': { path: '/interface/wireless/registration-table' },
+    'legacy-wireless-security-profiles': { path: '/interface/wireless/security-profiles' },
   },
   get_ipv6: {
     addresses: { path: '/ipv6/address' },
@@ -199,7 +199,7 @@ export const SECTIONS = {
     simple: { path: '/queue/simple' },
     tree: { path: '/queue/tree' },
     types: { path: '/queue/type' },
-    interface: { path: '/queue/interface' },
+    'interface-queues': { path: '/queue/interface' },
   },
 } as const satisfies Record<string, Record<string, Section>>;
 
