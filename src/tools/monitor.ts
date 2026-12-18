@@ -23,8 +23,12 @@ export const MONITORS: Record<string, Monitor> = {
   resource: { path: '/system/resource/monitor' },
 };
 
-/** Interface names as RouterOS takes them: comma-separated, no spaces. */
-const INTERFACES = /^[A-Za-z0-9._@-]+(,[A-Za-z0-9._@-]+)*$/;
+/**
+ * Comma-separated interface names. RouterOS allows spaces and symbols in a
+ * name ("ether1 - WAN", "<pppoe-user>"); the value goes into a JSON body, not
+ * a CLI string, so only the separator is excluded.
+ */
+export const INTERFACES = /^[^,]+(,[^,]+)*$/;
 
 /** The command body for one monitor, or an error message. */
 export function monitorBody(kind: string, interfaces?: string): Record<string, string> | string {
@@ -50,7 +54,12 @@ export function registerMonitorTool(
         .object({
           target: targetArg,
           kind: z.enum(kinds),
-          interfaces: z.string().regex(INTERFACES).optional().describe('e.g. ether1,ether2'),
+          interfaces: z
+            .string()
+            .max(512)
+            .regex(INTERFACES)
+            .optional()
+            .describe('e.g. ether1,ether2'),
         })
         .strict(),
       annotations: READ,
