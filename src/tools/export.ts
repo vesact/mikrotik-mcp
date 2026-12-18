@@ -24,6 +24,19 @@ export const MAX_EXPORT = 60_000;
 /** A `key=value` token in export text; quoted values may contain spaces and escapes. */
 const TOKEN = /(^|\s)([a-z0-9][a-z0-9.-]*)=("(?:[^"\\]|\\.)*"|\S+)/g;
 
+/** A terse export line: menu words, then the verb. */
+const TERSE_LINE = /^\/([a-z0-9 .-]+?)\s+(?:add|set|remove|enable|disable|unset)\b/;
+
+/** A key=value pair inside a quoted script value. */
+const INNER = /(^|[\s;"{])([a-z0-9][a-z0-9.-]*)=([^\s;"}\\]+)/g;
+
+/** Redact secret-named pairs inside a quoted value (field-name rule only). */
+function redactInline(quoted: string): string {
+  return quoted.replace(INNER, (all, sep: string, key: string) =>
+    isSecretField(key) ? `${sep}${key}=${REDACTED}` : all,
+  );
+}
+
 /**
  * Redact secret values in RouterOS export text. Menu headers ("/ppp secret")
  * set the menu for the lines below them, so per-menu rules apply.
@@ -42,9 +55,14 @@ export function redactExport(text: string): string {
         return line;
       }
       if (line.startsWith('#')) return line;
-      return line.replace(TOKEN, (all, sep: string, key: string) =>
-        isSecretField(key, menu) ? `${sep}${key}=${REDACTED}` : all,
-      );
+      // terse: every line carries its menu, e.g. "/snmp community set [ find ] name=x".
+      const terse = TERSE_LINE.exec(line);
+      const lineMenu = terse ? menuOf(terse[1].trim().split(/\s+/).join('/')) : menu;
+      return line.replace(TOKEN, (all, sep: string, key: string, value: string) => {
+        if (isSecretField(key, lineMenu)) return `${sep}${key}=${REDACTED}`;
+        // Scripts carry commands in quoted values (source=, on-event=): check inside too.
+        return value.startsWith('"') ? `${sep}${key}=${redactInline(value)}` : all;
+      });
     })
     .join('\n');
 }

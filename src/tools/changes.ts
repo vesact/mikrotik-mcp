@@ -22,6 +22,7 @@ import type {
   DeviceTransport,
   RosRecord,
 } from '../types/index.js';
+import { RestError } from '../types/index.js';
 import { DESTRUCTIVE, READ, targetArg } from './common.js';
 import { cleanRecord, toolError, toolResult } from './output.js';
 import { MENU_PATH, normalizeMenuPath } from './read.js';
@@ -94,6 +95,27 @@ export function validateChange(c: Change, target?: string): string | undefined {
   return undefined;
 }
 
+/**
+ * The scheduler script: remove the scheduler, then try the revert and log a
+ * warning if it fails. Checked on RouterOS 7.22.1: the script keeps running
+ * after removing its own scheduler, and on-error catches the failure.
+ */
+export function rollbackScript(name: string, revert: string): string {
+  return (
+    `/system scheduler remove [find name="${name}"]; ` +
+    `:do { ${revert} } on-error={ :log warning "mikrotik-mcp: ${name} could not undo the change" }`
+  );
+}
+
+/** The add arguments with the rollback marker appended to the comment. */
+export function withMarker(
+  values: Record<string, string> | undefined,
+  name: string,
+): Record<string, string> {
+  const comment = values?.comment;
+  return { ...values, comment: `${comment ? `${comment} ` : ''}${rollbackMarker(name)}` };
+}
+
 /** Marker added to a record's comment so a scheduled rollback can find it after add. */
 export function rollbackMarker(name: string): string {
   return `mcp:${name}`;
@@ -112,14 +134,18 @@ export function revertCli(c: Change, before: RosRecord | undefined, name: string
     case 'add':
       return `${words} remove [find where comment~"${rollbackMarker(name)}"]`;
     case 'set': {
-      const old = Object.keys(c.values ?? {})
-        .map((k) => `${k}=${cliValue(before?.[k] ?? '')}`)
-        .join(' ');
-      return `${words} set${id} ${old}`;
+      const keys = Object.keys(c.values ?? {});
+      // REST leaves unset properties out; "" is not "unset" and RouterOS rejects it for many fields.
+      const unset = keys.find((k) => before?.[k] === undefined);
+      if (unset) throw new Error(`rollback cannot restore ${unset}: it had no value before.`);
+      return `${words} set${id} ${keys.map((k) => `${k}=${cliValue(before?.[k] ?? '')}`).join(' ')}`;
     }
     case 'enable':
     case 'disable':
-      return `${words} set${id} disabled=${before?.disabled === 'true' ? 'yes' : 'no'}`;
+      if (before?.disabled === undefined) {
+        throw new Error('rollback cannot restore the enabled state: this menu does not report it.');
+      }
+      return `${words} set${id} disabled=${before.disabled === 'true' ? 'yes' : 'no'}`;
     case 'remove':
       throw new Error('remove has no rollback');
   }
@@ -209,8 +235,12 @@ export function registerChangeTools(
       const deps = { provider, transport, sessionId: randomUUID() };
       const results = await fanOut(deps, target, async (cred, d) => {
         const current = await currentRecord(d.transport, cred, change);
+        const shown =
+          change.action === 'add' && change.rollbackMinutes !== undefined
+            ? { ...change, values: withMarker(change.values, 'mcp-rollback-<id>') }
+            : change;
         return {
-          cli: toCli(change),
+          cli: toCli(shown),
           current,
           ...(change.rollbackMinutes !== undefined
             ? { revert: revertCli(change, current, 'mcp-rollback-<id>') }
@@ -247,10 +277,7 @@ export function registerChangeTools(
           // Scheduled before the change, so it still runs if the change cuts this server off.
           const name = `mcp-rollback-${randomUUID().slice(0, 8)}`;
           const revert = revertCli(change, before, name);
-          if (change.action === 'add') {
-            const comment = change.values?.comment;
-            body = { ...body, comment: `${comment ? `${comment} ` : ''}${rollbackMarker(name)}` };
-          }
+          if (change.action === 'add') body = withMarker(change.values, name);
           const scheduled = (await d.transport.execute(
             cred,
             '/system/scheduler',
@@ -258,7 +285,8 @@ export function registerChangeTools(
               name,
               interval: `${change.rollbackMinutes}m`,
               comment: 'mikrotik-mcp: undoes a change unless confirmed',
-              'on-event': `${revert}; /system scheduler remove [find name="${name}"]`,
+              // Remove itself first: a failing revert must not leave it repeating every N minutes.
+              'on-event': rollbackScript(name, revert),
             },
             { method: 'PUT' },
           )) as RosRecord;
@@ -272,11 +300,26 @@ export function registerChangeTools(
         try {
           response = await d.transport.execute(cred, req.path, body, { method: req.method });
         } catch (err) {
-          // The change failed: nothing to undo, so drop the scheduled rollback.
-          if (rollback) {
-            await d.transport.execute(cred, `/system/scheduler/${rollback.confirm.id}`, undefined, {
+          if (!rollback) throw err;
+          const message = err instanceof Error ? err.message : String(err);
+          const sched = rollback.confirm.id;
+          // Only a definite rejection (HTTP 4xx) proves nothing changed. On a timeout or a
+          // dropped connection the change may be applied: keep the rollback armed.
+          if (!(err instanceof RestError && err.statusCode >= 400 && err.statusCode < 500)) {
+            throw new Error(
+              `${message}. The change may have been applied: rollback scheduler ${sched} will ` +
+                `undo it in ${rollback.inMinutes} min unless you remove it.`,
+            );
+          }
+          try {
+            await d.transport.execute(cred, `/system/scheduler/${sched}`, undefined, {
               method: 'DELETE',
             });
+          } catch (cleanup) {
+            throw new Error(
+              `${message}. Removing rollback scheduler ${sched} also failed ` +
+                `(${cleanup instanceof Error ? cleanup.message : String(cleanup)}): remove it by hand.`,
+            );
           }
           throw err;
         }
@@ -286,18 +329,25 @@ export function registerChangeTools(
             : undefined;
         const id = change.id ?? createdId;
         // After an add without an id in the response, there is no record to read back.
-        const after =
-          change.action === 'remove' || (change.action === 'add' && !createdId)
-            ? undefined
-            : cleanRecord(
-                (await d.transport.query(cred, id ? `${menu}/${id}` : menu))[0] ?? {},
-                menu,
-              );
+        let after: RosRecord | undefined;
+        let readError: string | undefined;
+        if (change.action !== 'remove' && !(change.action === 'add' && !createdId)) {
+          try {
+            const read = await d.transport.query(cred, id ? `${menu}/${id}` : menu);
+            after = cleanRecord(read[0] ?? {}, menu);
+          } catch (err) {
+            // The change is made: still return the rollback so it can be confirmed.
+            readError = `applied, but reading it back failed: ${err instanceof Error ? err.message : String(err)}`;
+          }
+        }
         return {
-          cli: toCli(change),
+          cli: toCli(
+            body === req.body ? change : { ...change, values: body as Record<string, string> },
+          ),
           before,
           after,
           ...(createdId ? { id: createdId } : {}),
+          ...(readError ? { readError } : {}),
           ...(rollback ? { rollback } : {}),
         };
       });

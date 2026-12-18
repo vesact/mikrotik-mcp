@@ -194,7 +194,12 @@ export async function createServer(options: ServerOptions = {}): Promise<McpServ
 
   registerReadTools(server, provider, transport);
   registerChangeTools(server, provider, transport);
-  registerExportTool(server, provider, sshTransport);
+  // /export on a large config can take longer than a run_command call.
+  const exportTransport: DeviceTransport = new SshTransportImpl({
+    acceptAllHostKeys: true,
+    timeoutMs: Number.parseInt(process.env.SSH_EXPORT_TIMEOUT_MS ?? '60000', 10),
+  });
+  registerExportTool(server, provider, exportTransport);
   registerDiagnosticTools(server, provider, transport);
   registerSetupTools(server, provider, transport);
 

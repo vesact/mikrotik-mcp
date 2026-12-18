@@ -50,3 +50,29 @@ describe('redactExport', () => {
     );
   });
 });
+
+describe('redactExport review fixes', () => {
+  it('applies menu rules on terse lines', () => {
+    expect(
+      redactExport(
+        [
+          '/snmp community set [ find default=yes ] name=s3cret',
+          '/ip ipsec key psk add key=abc name=k1',
+          '/interface bridge add name=bridge1',
+        ].join('\n'),
+      ),
+    ).toBe(
+      [
+        '/snmp community set [ find default=yes ] name=[REDACTED]',
+        '/ip ipsec key psk add key=[REDACTED] name=k1',
+        '/interface bridge add name=bridge1',
+      ].join('\n'),
+    );
+  });
+
+  it('redacts secrets inside quoted script values', () => {
+    expect(
+      redactExport('/system script\nadd name=s source="/tool fetch user=a password=hunter2 url=x"'),
+    ).toBe('/system script\nadd name=s source="/tool fetch user=a password=[REDACTED] url=x"');
+  });
+});
