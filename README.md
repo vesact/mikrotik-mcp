@@ -6,7 +6,7 @@
 
 An [MCP](https://modelcontextprotocol.io) (Model Context Protocol) server for managing fleets of [MikroTik RouterOS](https://mikrotik.com/software) devices from AI assistants such as Claude.
 
-It exposes **21 tools** (22 with a KeePass vault) covering system administration, interfaces, bridging, IP, firewall, DHCP/DNS, PPP, routing, VPN, wireless, IPv6, queues, logs and diagnostics, plus a generic reader for any other RouterOS menu — all executed over the RouterOS **REST API**, with SSH reserved for free-form `run_command` execution. Device credentials are never passed through the model: they are resolved at runtime from a **KeePass vault**, environment variables, or a JSON inventory file.
+It exposes **22 tools** (23 with a KeePass vault) covering system administration, interfaces, bridging, IP, firewall, DHCP/DNS, PPP, routing, VPN, wireless, IPv6, queues, logs and diagnostics, plus a generic reader for any other RouterOS menu — all executed over the RouterOS **REST API**, with SSH reserved for free-form `run_command` execution. Device credentials are never passed through the model: they are resolved at runtime from a **KeePass vault**, environment variables, or a JSON inventory file.
 
 ## Highlights
 
@@ -40,6 +40,7 @@ It exposes **21 tools** (22 with a KeePass vault) covering system administration
 | `preview_change` | What `apply_change` would do: the current record and the equivalent CLI command. Changes nothing | read-only |
 | `apply_change` | Add, set, remove, enable or disable a record on any menu, then read it back. `rollbackMinutes` schedules an undo on the router first; confirm by removing the returned scheduler | destructive |
 | `export_config` | The configuration, or one menu, as RouterOS script, secrets hidden (over SSH) | read-only |
+| `monitor_live` | One sample now: `kind` traffic (per interface), ethernet (link, rate, duplex), poe, resource (CPU per core, memory) | read-only |
 | `fetch_file` | Download a URL onto the device | destructive |
 | `run_command` | Any RouterOS CLI command, verbatim, over SSH | destructive |
 | `setup_device` | Bootstrap a fresh CHR VM and store its password (KeePass only) | destructive |

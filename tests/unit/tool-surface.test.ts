@@ -69,6 +69,7 @@ function enumOf(tool: Tool, prop: string): string[] {
 const FULL_ARGS: Record<string, Record<string, unknown>> = {
   get_menu: { path: '/mpls/ldp' },
   export_config: { menu: '/ip/firewall' },
+  monitor_live: { kind: 'traffic', interfaces: 'ether1' },
   preview_change: { path: '/ip/address', action: 'set', id: '*1', values: { comment: 'x' } },
   apply_change: { path: '/ip/address', action: 'set', id: '*1', values: { comment: 'x' } },
   run_command: { command: '/system identity print' },
@@ -190,8 +191,8 @@ describe('tool surface', () => {
       }
     }
     // list_devices, get_logs, get_menu, preview_change, apply_change, export_config,
-    // run_command, 9 diagnostics, fetch_file, send_wol, generate_traffic
-    expect(calls).toBe(19);
+    // monitor_live, run_command, 9 diagnostics, fetch_file, send_wol, generate_traffic
+    expect(calls).toBe(20);
   });
 
   it('reports a missing required argument for a diagnostic as a tool error', async () => {

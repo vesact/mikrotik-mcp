@@ -16,6 +16,7 @@ import { registerChangeTools } from './tools/changes.js';
 import { DESTRUCTIVE, READ, targetArg } from './tools/common.js';
 import { registerDiagnosticTools } from './tools/diagnostics.js';
 import { registerExportTool } from './tools/export.js';
+import { registerMonitorTool } from './tools/monitor.js';
 import { capText, toolResult } from './tools/output.js';
 import { registerReadTools } from './tools/read.js';
 import { registerSetupTools, supportsWrite } from './tools/setup.js';
@@ -200,6 +201,7 @@ export async function createServer(options: ServerOptions = {}): Promise<McpServ
     timeoutMs: Number.parseInt(process.env.SSH_EXPORT_TIMEOUT_MS ?? '60000', 10),
   });
   registerExportTool(server, provider, exportTransport);
+  registerMonitorTool(server, provider, transport);
   registerDiagnosticTools(server, provider, transport);
   registerSetupTools(server, provider, transport);
 

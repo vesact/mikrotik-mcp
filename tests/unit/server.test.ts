@@ -163,6 +163,7 @@ describe('createServer', () => {
       'get_menu',
       'preview_change',
       'export_config',
+      'monitor_live',
     ];
 
     const EXCLUDED_TOOL_NAMES = [
