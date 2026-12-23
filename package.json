@@ -43,7 +43,7 @@
     "@xmldom/xmldom": "^0.8.13"
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@modelcontextprotocol/sdk": "^1.32.3",
     "argon2": "^0.45.3",
     "kdbxweb": "^2.1.1",
     "ssh2": "^1.17.0",
